@@ -1,0 +1,14 @@
+--- a/src/ts-compiler/src/well-formed.ts
++++ b/src/ts-compiler/src/well-formed.ts
+@@ -808,10 +808,8 @@
+   sTupleGet(node: A.STupleGet): boolean {
+     if (!Number.isInteger(node.index) || (node.index < 0) || (node.index > 1000)) {
+       addError(new C.TupleGetBadIndex(node.l, node.tup, node.index, node.indexLoc));
+-      return true;
+-    } else {
+-      return true;
+     }
++    return node.tup.visit(this);
+   }
+   sCheck(node: A.SCheck): boolean {
+     const oldPbl = parentBlockLoc;

@@ -1,0 +1,6 @@
+/pyret-lang/
+/.pyret-fetch.*/
+/.build/
+node_modules/
+.lake/
+.DS_Store
