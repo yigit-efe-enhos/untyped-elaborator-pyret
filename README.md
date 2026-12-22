@@ -1,6 +1,6 @@
 # Untyped Pyret elaborator
 
-This handwritten Lean reference translates a subset of Static Pyret expressions into
+This untyped elaborator written in Lean translates a subset of Static Pyret expressions into
 Core and runs them with Static Pyret’s evaluator. It lets you inspect the generated
 Core expression and its result without running type inference or `checkDAG`.
 
@@ -30,18 +30,38 @@ Allow network access for GitHub, npm and any Elan toolchain download.
 Third-party packages may emit deprecation warnings. The build refuses to
 overwrite an existing cache. Reuse the build for subsequent runs.
 
+## Open the project in VS Code
+
+On a fresh checkout, run both setup scripts above first. The root Lake
+project depends on the local package in `.build/reference/lang/formal`,
+which the build script creates. If the build already exists, reuse it.
+The root `lean-toolchain` pins Lean 4.36.0 for this project.
+
+Open the repository folder in VS Code with the Lean 4 extension, then open
+`src/Reference.lean`. If the file was open before setup, run **Restart Server**
+under **Lean 4: Server** in the Command Palette. If VS Code still shows the
+old toolchain, run **Developer: Reload Window** in this project window.
+
+To check the same imports from the repository root, run
+
+```sh
+lean --version
+lake env lean src/Reference.lean
+```
+
 ## Source and evaluation
 
 - Both `use static <source>` and `use static context <source>` work with
-  `empty-context`. It binds only `nothing`. Literals and operators still work.
+  `empty-context`. An unbound `nothing` evaluates to the literal. A local
+  binding named `nothing` is allowed here. Global mode requires `shadow`.
   Headerless input requires `--no-prelude` to select the global builtin subset.
   An explicit header takes precedence. Other contexts, imports and exports are unsupported.
 - [The runner](src/run.cjs) parses stdin and checks well-formedness before
   encoding a small syntax tree. The [local patch](scripts/tuple-receiver.patch)
   makes that check visit tuple receivers, including in skipped branches.
-- [The Lean reference](src/Reference.lean) decodes the tree, translates it
+- [The untyped elaborator](src/Reference.lean) decodes the tree, translates it
   with `translateProgram` and evaluates one module with `evalDAG` and 10,000
-  fuel. Unsupported syntax and wrong builtin arity fail during translation,
+  fuel. Unsupported syntax and wrong direct builtin arity fail before evaluation,
   even in a skipped branch. Runtime errors such as division by zero arise only
   when the expression runs. The evaluator also distinguishes stuck and out-of-fuel results.
 
@@ -51,7 +71,64 @@ direct builtin calls, arithmetic, comparisons, blocks, sequencing, `if`,
 Empty input returns `nothing`. Empty nested blocks are invalid. Parenthesize
 mixed operators. Arithmetic and ordering are numeric. Infix `=~` means
 `equal-now` and can fail on rough numbers. Use `roughly-equal` for approximate
-comparison. Bindings, general functions, objects, mutation and modules are outside this subset.
+comparison.
+
+## Bindings and calls
+
+```pyret
+use static empty-context
+x = 7
+fun subtract(y): x - y end
+block:
+  shadow x = 100
+  subtract(2)
+end
+```
+
+This returns 5. A sequential initializer sees earlier bindings. A closure keeps
+the bindings visible where it was defined. Use `shadow` to reuse a visible
+name, including a builtin. The same scope rules apply to `let` expressions.
+A final top-level binding yields `nothing`.
+
+- Use `lam` for anonymous functions. Adjacent `fun` and `rec` declarations
+  form a group. A sequential binding ends it. The first declaration of each
+  name is visible throughout the group until a later `shadow` initializer
+  finishes. Closures keep the slots visible at their definition.
+- This shadow rule provisionally follows pinned Static. With `rec a = lam(): 1 end`,
+  then `rec f = lam(): a() end`, then `rec shadow a = lam(): 2 end`,
+  calling `f()` returns 1 here and in Static. Ordinary Pyret returned 2.
+  The intended language rule remains open.
+- Lambda-only groups use Core `letrec`. Other groups allocate private slots,
+  then initialize them once in source order. An early read reports
+  `uninitialized`. A self-reference in a local statement initializer also
+  gets a recursive slot. During initialization, a nested binding may use
+  the same name. Once initialization finishes, reusing that name requires
+  `shadow`. This exception excludes top-level bindings and explicit `let`
+  expressions. Ordinary Pyret rejects the implicit self-reference as unbound.
+- Explicit `letrec` rejects duplicate names. In empty context it requires
+  lambda initializers. Global mode also supports value `letrec`, where an
+  early read reports `userRaise`. The untyped elaborator compares error categories
+  and does not construct the full runtime error object.
+- Tuple patterns in bindings and parameters project from one shared value.
+  Nested patterns, `as` and discarded fields work. Missing projections get
+  stuck. Extra tuple fields go unchecked by the untyped translation.
+- `left ^ right` calls `right(left)`, evaluating the target first. A call
+  evaluates its arguments once from left to right. A computed non-function
+  or arity mismatch gets stuck in Core. Direct primitive calls retain their
+  translation-time arity checks.
+- Supported primitives can be passed as values. The `within` family checks
+  its tolerance when constructing a comparator. Each `_` placeholder in
+  an application, binary operation or tuple projection introduces a parameter.
+  For example, `(_ - _)(7, 2)` returns 5.
+
+Annotations, type parameters, checks, objects, mutation and modules remain
+outside this subset.
+
+## Compare execution paths
+
+[Run the comparison corpus](corpus/README.md) with `bash corpus/replay.sh`.
+The [observed results](corpus/observed.md) show which differences arise
+before execution and which appear only in a particular evaluator.
 
 ## Replay the checks
 
@@ -60,7 +137,7 @@ node tests/regression.cjs
 node tests/regression.cjs --provisional
 ```
 
-The verified baseline passed 114 default checks and 11 provisional observations.
+The suite passed 227 default checks and 11 provisional observations.
 The summaries count expected evaluator errors under `failures`. A passing suite
 exits zero. The provisional group records current builtin names and aliases,
 no-match errors, tuple bounds and equality behavior. These finite checks do

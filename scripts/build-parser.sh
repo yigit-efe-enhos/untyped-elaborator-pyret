@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 fix="$PWD/scripts/tuple-receiver.patch"
 cd .build/reference/lang
 
-# Visit the projection receiver in the original context, only for the reference build.
+# Visit the projection receiver in the original context, only for the untyped elaborator build.
 git apply --no-index "$fix"
 trap 'git apply --no-index -R "$fix"' EXIT
 (cd src/ts-compiler && node_modules/.bin/tsc --target ES2020 --module commonjs \

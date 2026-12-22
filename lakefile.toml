@@ -1,0 +1,10 @@
+name = "untyped-elaborator-pyret"
+srcDir = "src"
+defaultTargets = ["Reference"]
+
+[[require]]
+name = "static-pyret"
+path = ".build/reference/lang/formal"
+
+[[lean_lib]]
+name = "Reference"

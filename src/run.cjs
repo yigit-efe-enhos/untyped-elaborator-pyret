@@ -27,6 +27,19 @@ function encode(n) {
     case "s-bool": return { ...node, value: n.b };
     case "s-str":
       return { ...node, units: Array.from({ length: n.s.length }, (_, i) => n.s.charCodeAt(i)) };
+    case "s-tuple-bind":
+      return { ...node, fields: n.fields.map(encode), alias: n.asName && encode(n.asName) };
+    case "s-bind":
+      if (n.ann.$name !== "a-blank") return { ...node, tag: "annotated binding" };
+      return { ...node, name: n.id.$name === "s-underscore" ? null : n.id.toname(), shadows: n.shadows };
+    case "s-rec": case "s-letrec-bind":
+    case "s-let": case "s-let-bind":
+      return { ...node, binder: encode(n.name ?? n.b), value: encode(n.value) };
+    case "s-let-expr": case "s-letrec":
+      return { ...node, binds: n.binds.map(encode), body: encode(n.body) };
+    case "s-lam": case "s-fun":
+      if (n.params.length || n.ann.$name !== "a-blank" || n._check) return { ...node, tag: "annotated or checked function" };
+      return { ...node, name: n.name, args: n.args.map(encode), body: encode(n.body) };
     case "s-id": return { ...node, name: n.id.toname() };
     case "s-app": return { ...node, callee: encode(n._fun), args: n.args.map(encode) };
     case "s-op": return { ...node, op: n.op, left: encode(n.left), right: encode(n.right) };

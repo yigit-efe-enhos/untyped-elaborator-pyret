@@ -1,0 +1,146 @@
+// Run from the archived lang directory via replay.sh
+// No typed result is supplied to the untyped elaborator or used to choose its expected result
+const fs = require("node:fs");
+const { spawnSync } = require("node:child_process");
+const cases = require("./cases.cjs");
+const lanes = ["Regular Pyret source → ordinary JS", "Static typed → generated JS",
+  "Static typed → Lean Core", "Untyped elaborator → same Lean Core"];
+const fuel = 10000;
+const dir = fs.mkdtempSync("comparison/run-");
+const serialize = data => JSON.stringify(data, (_, v) => typeof v === "bigint" ? String(v) : v, 2);
+
+function node(args, input) {
+  const res = spawnSync(process.execPath, args, {
+    input, encoding: "utf8", timeout: 90000, maxBuffer: 8 * 1024 * 1024,
+  });
+  if (res.error || res.signal) throw res.error ?? Error(res.signal);
+  return { status: res.status, stdout: res.stdout, stderr: res.stderr };
+}
+
+function ordinary(test, raw) {
+  if (process.env.ordinary !== "ready") return "unavailable:ordinary-build";
+  const source = dir + "/" + test.id + ".arr";
+  const output = dir + "/program.jarr";
+  fs.writeFileSync(source, test.declarations + "print(torepr(" + test.expression + "))\n");
+  const c = raw.compile = node(["build/phase0/pyret.jarr", "--outfile", output,
+    "--build-runnable", source, "--builtin-js-dir", "src/js/trove/",
+    "--builtin-arr-dir", "src/arr/trove/", "--compiled-dir", dir + "/compiled/",
+    "-no-check-mode", "-no-display-progress", "--require-config", "src/scripts/standalone-configA.json"]);
+  if (c.status !== 0) {
+    if (/The identifier .* is unbound/.test(c.stderr)) return "resolve:unbound";
+    return "unavailable:compiler-failure";
+  }
+  const r = raw.run = node([output]);
+  if (r.status === 0) {
+    const match = r.stdout.match(/^(.+)The program didn't define any tests\.\n?$/);
+    return match ? "value:" + match[1] : "unknown:stdout";
+  }
+  if (/division by zero/.test(r.stderr)) return "runtime:div-by-zero";
+  if (/roughnum overflow/.test(r.stderr)) return "runtime:overflow";
+  if (/being used before .*initialized/.test(r.stderr)) return "runtime:uninitialized";
+  return "unknown:ordinary-error";
+}
+
+function untypedElaborator(source, raw) {
+  const r = raw.reference = node(["../../../src/run.cjs", "--no-prelude"], source);
+  if (r.status === 0) {
+    const value = r.stdout.split("\nvalue=")[1]?.split(" store=")[0] ?? "";
+    const n = value.match(/NumVal\.exact (\d+) 1\)\)$/);
+    const b = value.match(/Lit\.bool (true|false)\)$/);
+    if (n || b) return "value:" + (n ?? b)[1];
+    if (/NumVal\.rough 0\)\)$/.test(value)) return "value:~0";
+    return "unknown:untyped-elaborator-value";
+  }
+  if (/^translation: .*wrong arity/.test(r.stderr)) return "translation:arity";
+  if (/^translation: .*value letrec unsupported/.test(r.stderr)) return "translation:value-letrec";
+  if (r.stdout.startsWith("dependencies=")) {
+    if (r.stderr.trim() === "stuck") return "runtime:stuck";
+    const err = r.stderr.match(/^runtime error: StaticPyret\.DynErr\.(\w+)/);
+    if (err) return "runtime:" + err[1].replace(/[A-Z]/g, c => "-" + c.toLowerCase());
+  }
+  return "unknown:untyped-elaborator-error";
+}
+
+function outcome(o) {
+  if (o.status === "dyn-err") return "runtime:" + o.err;
+  if (o.status !== "val") return "unknown:" + o.status;
+  const { kind, val } = o.value;
+  if (kind === "bool") return "value:" + val;
+  if (kind === "num" && val.tag === "exact" && val.den === 1n) return "value:" + val.num;
+  if (kind === "num" && val.tag === "rough" && val.bits === 0n) return "value:~0";
+  return "unknown:typed-value";
+}
+
+async function observe(raw, key, run) {
+  try { return await run(); }
+  catch (e) {
+    raw[key + "Failure"] = String(e);
+    return "unavailable:" + key;
+  }
+}
+
+async function typed(source, raw) {
+  const both = label => [label, label];
+  if (process.env.typed !== "ready") return both("unavailable:typed-build");
+  let sp, compiled;
+  try {
+    sp = require(process.cwd() + "/comparison/ts-compiler/static/index.js");
+    compiled = sp.compileStatic(source, {
+      uri: "interactions", baseDir: process.cwd(), noPrelude: true, skipLeanCheck: true,
+    });
+  } catch (e) {
+    raw.staticFailure = String(e);
+    if (sp && e instanceof sp.StaticTypeError) return both("type:" + e.code);
+    if (sp && e instanceof sp.StaticCompileError) return both("compile:" + e.code);
+    return both("unavailable:static-compiler");
+  }
+
+  const js = await observe(raw, "js", async () => {
+    const result = await sp.evalStaticProgramAsync(compiled.ir, undefined, compiled.js);
+    raw.js = { outcome: result.outcome, error: result.errorMessage, stdout: result.stdout };
+    if (result.stdout) return "unknown:unexpected-output";
+    return outcome(result.outcome);
+  });
+  const lean = await observe(raw, "lean", () => {
+    if (process.env.core !== "ready") return "unavailable:lean-build";
+    raw.check = sp.checkProgramCli(compiled.ir);
+    if (!raw.check.ok) return "check:rejected";
+    raw.lean = sp.evalProgramCli(compiled.ir, fuel);
+    return raw.lean.kind === "done" ? outcome(raw.lean.outcome) : "unknown:" + raw.lean.kind;
+  });
+  return [js, lean];
+}
+
+async function main() {
+  const table = [
+    "# Observed outcomes", "",
+    "Run with `bash corpus/replay.sh` on the [pinned build](README.md#replay).",
+    "Context applies to the three Static-side paths. The ordinary path uses its defaults.",
+    "See [expectations](cases.cjs) and the [reading guide](README.md#what-each-column-runs).", "",
+    "| Case | Context | " + lanes.join(" | ") + " |", "|---|---|---|---|---|---|",
+  ];
+  let changes = 0;
+  for (const test of cases) {
+    const source = test.header + test.declarations + test.expression;
+    const raw = {};
+    const results = [
+      await observe(raw, "ordinary", () => ordinary(test, raw)),
+      ...await typed(source, raw),
+      await observe(raw, "reference", () => untypedElaborator(source, raw)),
+    ];
+    fs.writeFileSync(dir + "/" + test.id + ".json", serialize({ test, lanes, results, raw }));
+    const context = test.header ? "empty" : "global";
+    table.push("| " + [test.id, context, ...results].join(" | ") + " |");
+    console.log(test.id, ...results);
+    results.forEach((actual, i) => {
+      if (actual === test.expected[i]) return;
+      changes++;
+      console.error(test.id, lanes[i], "expected", test.expected[i], "observed", actual);
+    });
+  }
+  fs.writeFileSync(dir + "/observed.md", table.join("\n") + "\n");
+  console.log(cases.length, "cases,", changes, "unexpected outcomes. Logs in", dir);
+  if (changes) process.exitCode = 1;
+}
+
+main().catch(e => { console.error(e); process.exitCode = 1; });
