@@ -1,4 +1,4 @@
-# Observed outcomes at `1e07ac0`
+# Observed outcomes at `80bb451`
 
 Run with `bash corpus/replay.sh` on the [pinned build](README.md#replay).
 
@@ -6,20 +6,27 @@ Run with `bash corpus/replay.sh` on the [pinned build](README.md#replay).
 
 Ordinary JS always uses the default imports. The two Lean columns share Core.
 
-| Case | Context | Ordinary JS | Static JS | Typed Lean | Untyped elaborator | Assessment |
+| Case | Context | Ordinary JS | Static Pyret | Typed Lean | Untyped elaborated | Assessment |
 |---|---|---|---|---|---|---|
 | [if-types](README.md#branches) | global | value:42 | type:type-error | type:type-error | value:42 | Expected behaviour |
 | [dead-arity](README.md#branches) | global | value:42 | type:type-error | type:type-error | translation:arity | Expected behaviour |
 | [plus](README.md#operators) | global | value:"ab" | type:type-error | type:type-error | runtime:stuck | Expected behaviour |
-| [capture](README.md#scope) | global | value:2 | value:1 | value:1 | value:1 | Potential bug |
-| [self](README.md#scope) | empty | resolve:unbound | value:3 | value:3 | value:3 | Potential bug |
-| [letrec](README.md#early-reads) | global | runtime:uninitialized | runtime:user-raise | runtime:user-raise | runtime:user-raise | Potential bug |
-| [letrec-empty](README.md#early-reads) | empty | runtime:uninitialized | compile:well-formed | compile:well-formed | translation:value-letrec | Expected behaviour |
-| [length](README.md#unicode-and-square-roots) | global | value:2 | value:2 | value:1 | value:1 | Potential bug |
-| [collision](README.md#unicode-and-square-roots) | global | value:false | value:false | value:true | value:true | Potential bug |
-| [sqrt](README.md#unicode-and-square-roots) | global | runtime:overflow | runtime:domain-error | value:~0 | value:~0 | Potential bug |
+| [capture](README.md#scope) | global | value:2 | value:1 | value:1 | value:1 | Expected behaviour |
+| [let-var](README.md#scope) | global | resolve:immutable | value:3 | value:3 | value:3 | Potential bug |
+| [relative-direct](README.md#structural-comparisons) | global | runtime:div-by-zero | value:false | runtime:div-by-zero | value:false | Potential bug |
+| [relative-stored](README.md#structural-comparisons) | global | runtime:div-by-zero | value:false | value:false | value:false | Potential bug |
+| [mixed-direct](README.md#structural-comparisons) | global | value:false | value:false | value:false | value:true | Potential bug |
+| [mixed-stored](README.md#structural-comparisons) | global | value:false | value:true | value:true | value:true | Potential bug |
+| [length](README.md#unicode-and-square-roots) | global | value:2 | value:2 | value:1 | value:1 | Bug in Lean Core |
+| [collision](README.md#unicode-and-square-roots) | global | value:false | value:false | value:true | value:true | Bug in Lean Core |
+| [sqrt](README.md#unicode-and-square-roots) | global | runtime:overflow | runtime:domain-error | value:~0 | value:~0 | Bug in Lean Core |
+| [caught-payload](README.md#caught-errors) | global | resolve:missing-builtin-prims | value:26 | value:13 | value:13 | Potential bug |
 
 ## Reading the results
+
+`resolve:missing-builtin-prims` means Ordinary JS rejected the internal
+module import before running the program. Only the other three paths
+produced payload lengths.
 
 The [assessments](README.md#cases) describe how we interpret the differences.
 The replay checks the four recorded outcomes only.

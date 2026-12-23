@@ -32,6 +32,7 @@ function encode(n) {
     case "s-bind":
       if (n.ann.$name !== "a-blank") return { ...node, tag: "annotated binding" };
       return { ...node, name: n.id.$name === "s-underscore" ? null : n.id.toname(), shadows: n.shadows };
+    case "s-var": case "s-var-bind":
     case "s-rec": case "s-letrec-bind":
     case "s-let": case "s-let-bind":
       return { ...node, binder: encode(n.name ?? n.b), value: encode(n.value) };
@@ -41,6 +42,12 @@ function encode(n) {
       if (n.params.length || n.ann.$name !== "a-blank" || n._check) return { ...node, tag: "annotated or checked function" };
       return { ...node, name: n.name, args: n.args.map(encode), body: encode(n.body) };
     case "s-id": return { ...node, name: n.id.toname() };
+    case "s-assign": return { ...node, name: n.id.toname(), value: encode(n.value) };
+    case "s-array": return { ...node, values: n.values.map(encode) };
+    case "s-construct":
+      if (n.modifier.$name !== "s-construct-normal") return { ...node, tag: n.modifier.$name };
+      return { ...node, ctor: encode(n.constructorVal), values: n.values.map(encode) };
+    case "s-dot": return { ...node, obj: encode(n.obj), field: n.field };
     case "s-app": return { ...node, callee: encode(n._fun), args: n.args.map(encode) };
     case "s-op": return { ...node, op: n.op, left: encode(n.left), right: encode(n.right) };
     case "s-paren": return { ...node, expr: encode(n.expr) };
@@ -78,7 +85,9 @@ if (use) {
   fail("context: " + p.l.format(true) + " expected use static empty-context or --no-prelude");
 }
 
-const header = p.imports[0] ?? p.provides[0]
+const builtinPrims = p.imports.length > 0 && p.imports.every(inc =>
+  inc.$name === "s-include" && inc.mod.$name === "s-const-import" && inc.mod.mod === "builtin-prims");
+const header = (builtinPrims ? undefined : p.imports[0]) ?? p.provides[0]
   ?? (p._provide.$name !== "s-provide-none" ? p._provide : undefined)
   ?? (p.providedTypes.$name !== "s-provide-types-none" ? p.providedTypes : undefined);
 if (header) fail("context: " + header.l.format(true) + " unsupported " + header.$name);
@@ -89,7 +98,7 @@ if (problem) {
   fail("well-formed: " + loc.format(true) + " " + problem.$name);
 }
 
-const program = { tag: p.$name, loc: p.l.format(true), context: use?.mod.mod ?? null, block: encode(p.block) };
+const program = { tag: p.$name, loc: p.l.format(true), builtinPrims, context: use?.mod.mod ?? null, block: encode(p.block) };
 const run = spawnSync("lake", ["env", "lean", "--run", "../../../../src/Reference.lean"], {
   cwd: __dirname + "/../.build/reference/lang/formal",
   input: JSON.stringify({ uri, source, noPrelude, program }),

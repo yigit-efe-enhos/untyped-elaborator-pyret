@@ -144,31 +144,42 @@ function recursiveScope() {
   rejects("letrec x = 1, shadow x = 2: x end", /duplicate letrec binding/);
 }
 
-function implicitSelfScope() {
-  // A read in the skipped branch reserves a slot, not a prior declaration.
+function initializerScope() {
+  // Even an unchosen branch must resolve names in the initializer's outer scope.
+  const missing = /translation: .*unsupported name x/;
   const local = expr => "block:\n  x = if false: x else: " + expr + " end\n  x\nend";
   for (const header of ["", "use static empty-context\n"]) {
     for (const expr of ["(lam(x): x end)(3)", "let x = 3: x end",
       "block: x = 3\n    x\n  end", "(lam({x; y}): x end)({3;4})"]) {
-      initialized(header + local(expr), exact(3), 1);
+      rejects(header + local(expr), missing);
     }
-    fails(header + "block:\n  x = block: rec x = 3\n    x\n  end + x\n  x\nend", "uninitialized");
+    rejects(header + "block:\n  x = block: rec x = 3\n    x\n  end + x\n  x\nend", missing);
+    rejects(header + "block: var x = if false: x else: 3 end\nx end", missing);
+    rejects(header + "block: var x = lam(): x end\nx end", missing);
+    rejects(header + "block: var x = block: x := 1\n2 end\nx end", /mutable binding/);
+    accepts(header + "block: x = (lam(x): x end)(3)\nx end", exact(3));
+    accepts(header + "block: x = let x = 3: x end\nx end", exact(3));
+    initialized(header + "var x = 4\nblock: var shadow x = x + 1\nx end", exact(5), 2);
+    initialized(header + "letrec x = 3, y = x + 1: y end", exact(4), 2);
+    fails(header + "letrec x = y, y = 3: x end", "uninitialized");
   }
-  initialized(local("block: rec x = 3\n    x\n  end"), exact(3), 2);
-  initialized(local("block: y = if false: y else: (lam(x): x end)(5) end\n    y\n  end"), exact(5), 2);
-  accepts("block: f = lam(n): if n == 0: (lam(f): f end)(6) else: f(n - 1) end end\nf(2) end", exact(6));
+  rejects(local("block: rec x = 3\n    x\n  end"), missing);
+  rejects(local("block: y = if false: y else: (lam(x): x end)(5) end\n    y\n  end"), missing);
+  rejects("block: f = lam(n): if n == 0: (lam(f): f end)(6) else: f(n - 1) end end\nf(2) end", /unsupported call f/);
 
   // A real binder, including the completed local, still requires shadow.
-  rejects(local("(lam(x): (lam(x): x end)(4) end)(3)"), /translation: .*shadowing x/);
-  rejects("block: x = if false: x else: 3 end\n(lam(x): x end)(4) end", /translation: .*shadowing x/);
+  rejects(local("(lam(x): (lam(x): x end)(4) end)(3)"), missing);
+  rejects("block: x = if false: x else: 3 end\n(lam(x): x end)(4) end", missing);
+  rejects("block: x = 3\n(lam(x): x end)(4) end", /translation: .*shadowing x/);
   rejects("block: rec f = lam(n): if n == 0: (lam(f): f end)(6) else: f(n - 1) end end\nf(2) end",
     /translation: .*shadowing f/);
-  initialized("block: x = if false: x else: 3 end\n(lam(shadow x): x end)(4) end", exact(4), 1);
+  rejects("block: x = if false: x else: 3 end\n(lam(shadow x): x end)(4) end", missing);
+  accepts("block: x = 3\n(lam(shadow x): x end)(4) end", exact(4));
 }
 
 function initialization() {
   initialized("use static empty-context\nrec x = 2\nx", exact(2), 1);
-  rejects("use static empty-context\nletrec x = 2: x end", /value letrec unsupported/);
+  initialized("use static empty-context\nletrec x = 2: x end", exact(2), 1);
   initialized("rec a = 1\nrec shadow a = a + 1\nrec shadow a = a + 2\na", exact(4), 3);
   initialized("rec t = {1;2}\nrec g = lam(): t end\ng() <=> t", bool(true), 2);
   initialized("fun get(): x end\nrec x = 7\nget()", exact(7), 2);
@@ -179,14 +190,13 @@ function initialization() {
   fails("rec x = y\nrec y = 2\nx", "uninitialized");
   fails("x = 1\nrec shadow x = x + 1\nx", "uninitialized");
   fails("rec x = f()\nfun f(): 3 end\nx", "uninitialized");
-  fails("letrec x = y, y = 2: x end", "userRaise");
-  fails("letrec x = x: x end", "userRaise");
+  fails("letrec x = y, y = 2: x end", "uninitialized");
+  fails("letrec x = x: x end", "uninitialized");
   fails("letrec x = 1 / 0, y = y: x end");
   fails("rec x = ~1 == ~1\nrec y = 1 / 0\ny", "equalityFailure");
 
-  // Only local statement bindings have the pinned self-reference rule.
-  fails("block: x = x + 1\nx end", "uninitialized");
-  accepts("block: f = lam(n): if n == 0: 1 else: f(n - 1) end end\nf(3) end", exact(1));
+  rejects("block: x = x + 1\nx end", /unsupported name x/);
+  rejects("block: f = lam(n): if n == 0: 1 else: f(n - 1) end end\nf(3) end", /unsupported call f/);
   accepts("block: x = (lam(x): x end)(2)\nx end", exact(2));
   rejects("let x = x + 1: x end", /translation: .*unsupported name x/);
 }
@@ -216,8 +226,100 @@ function sections() {
   fails("p = num-max(_, 1 / 0)\np(3)");
 }
 
+function effects() {
+  // Observe sharing through the program, independently of allocation numbers.
+  function returns(source, value) {
+    const r = run(source);
+    check(JSON.stringify(source), r, value, r.status === 0 && !r.stderr &&
+      r.stdout.startsWith(header) && r.stdout.includes("\nvalue=" + value + " store=["));
+    values++;
+  }
+
+  returns("use static empty-context\nvar x = 1\nx := 2", lit("nothing"));
+  returns("var x = 1\ny = x\nf = lam(): x end\nx := 7\n(y * 100) + f()", exact(107));
+  returns("let var x = 2: block:\n  x := x + 1\n  x\nend end", exact(3));
+  returns("var x = 2\nblock: var shadow x = x + 1\nx := 4 end\nx", exact(2));
+  rejects("block: var x = block: x := 7\nx end\nx end", /mutable binding/);
+  rejects("block: var x = block: x := 7\n3 end\nx end", /mutable binding/);
+  rejects("block:\n  var f = lam(n): if n == 0: 0 else: f(n - 1) end end\n" +
+    "  old = f\n  f := lam(n): 19 end\n  old(3)\nend", /unsupported call f/);
+  rejects("block: var x = x\nx end", /unsupported name x/);
+  rejects("var x = x\nx", /unsupported name x/);
+  rejects("let var x = x: x end", /unsupported name x/);
+  rejects("var x = 1\nblock: shadow x = 2\nx := 3 end", /mutable binding/);
+  rejects("rec x = 1\nx := 3", /mutable binding/);
+  returns("var x = 2\nis-ref(x)", bool(false));
+
+  // Structural comparators stop at the first mismatch. Unknown is provisional
+  // until all remaining pairs have been visited.
+  returns("cmp = within-rel(2)\ncmp({1;0}, {10;1})", bool(false));
+  returns("fun cmp(a,b): within-rel(2)(a,b) end\ncmp({1;0}, {10;1})", bool(false));
+  returns("cmp = within-rel-now(2)\ncmp([raw-array: 1,0], [raw-array: 10,1])", bool(false));
+  fails("cmp = within-rel(2)\ncmp({0;1}, {1;10})");
+  returns("f = lam(): 0 end\ncmp = within-abs(0)\ncmp({f;1}, {f;2})", bool(false));
+  fails("f = lam(): 0 end\ncmp = within-abs(0)\ncmp({f;1}, {f;1})", "equalityFailure");
+  const cyclic = "include builtin-prims\nv = prim-try-catch(lam(): raise(1) end, lam(t,p): p end)\n" +
+    "a = [raw-array: v,v]\nb = [raw-array: v,v]\n_ = raw-array-set(a,0,a)\n_ = raw-array-set(b,0,b)\n";
+  returns(cyclic + "within-abs-now(0)(a,b)", bool(true));
+  returns(cyclic + "_ = raw-array-set(a,1,2)\nwithin-abs-now(0)(a,b)", bool(false));
+
+  const array = "a = [raw-array: 1]\n";
+  returns(array + "b = a\nset = raw-array-set(_, 0, _)\n_ = set(b, 9)\nraw-array-get(a, 0)", exact(9));
+  returns(array + "raw-array-set(a, 0, 2) <=> a", bool(true));
+  returns(array + "b = [raw-array: 1]\nnot(a == b) and (a =~ b) and not(a <=> b)", bool(true));
+  returns(array + "b = raw-array-of(a, 2)\nget = raw-array-get\n" +
+    "_ = raw-array-set(get(b, 0), 0, 7)\nget(get(b, 1), 0)", exact(7));
+  returns("ctor = (lam(c): c end)(raw-array)\nraw-array-length([ctor: 1,2,3,4,5,6])", exact(6));
+  returns("pair = raw-array.make2\nraw-array-get(pair(4, 8), 1)", exact(8));
+  returns("f = _.make2\nraw-array-get(f(raw-array)(7,8),1)", exact(8));
+  returns("f = _.make2(7,8)\nraw-array-get(f(raw-array),1)", exact(8));
+  returns("f = _.make2(_,8)\nraw-array-get(f(raw-array,7),1)", exact(8));
+  returns("f = (_.make2)(_,8)\nraw-array-get(f(raw-array,7),1)", exact(8));
+  returns("var n = 0\nfun tick() block:\n  n := n + 1\n  n\nend\nf = _.make2(_,tick())\n_ = f(raw-array,7)\n_ = f(raw-array,8)\nn", exact(2));
+  returns("raw-array <=> raw-array", bool(false));
+  fails("raw-array-get([raw-array: 0], -1)", "indexOutOfBounds");
+  fails("raw-array-get([raw-array: 0], ~0)", "domainError");
+  fails("raw-array-of(0, 1/2)", "domainError");
+  fails('raw-array-set([raw-array: 0], 9, raise("value"))', "userRaise");
+  fails('raw-array-of(1 / 0, raise("count"))');
+  rejects("use static empty-context\n[raw-array: 1]", /unsupported name raw-array/);
+  rejects("raw-array-get(1)", /wrong arity/);
+
+  const trace = "var n = 0\nfun mark(i) block:\n  n := (n * 10) + i\n  i\nend\n";
+  returns(trace + "_ = raw-array-of(mark(1), 0)\nn", exact(1));
+  returns(trace + "_ = raw-array-of(mark(1), mark(3))\nn", exact(13));
+  returns(trace + "_ = raw-array-set([raw-array: mark(1)], mark(2) - 2, mark(3))\nn", exact(123));
+  returns(trace + "fun make() block:\n  _ = mark(1)\n  lam(a,b): a end\nend\n" +
+    "_ = make()(mark(2), mark(3))\nn", exact(123));
+  returns(trace + "fun make() block:\n  _ = mark(1)\n  lam(a): a end\nend\n_ = mark(2) ^ make()\nn", exact(12));
+  returns(trace + "put = raw-array-set([raw-array: mark(1)], 0, _)\n_ = put(2)\n_ = put(3)\nn", exact(11));
+
+  const inc = "include builtin-prims\n";
+  fails("die = raise\ndie({1;2})", "userRaise");
+  rejects("prim-try-catch(1, 2)", /unsupported call/);
+  rejects(inc + "prim-try-catch(_, lam(t,p): 7 end)", /requires a direct call/);
+  rejects(inc + "f = prim-try-catch\nf", /unsupported name/);
+  accepts(inc + "shadow prim-try-catch = lam(): 7 end\nprim-try-catch()", exact(7));
+  accepts("use static empty-context\n" + inc + "prim-try-catch(lam(): 1 / 0 end, lam(t,p): 5 end)", exact(5));
+  returns(inc + array + "prim-try-catch(lam(): raise(a) end, lam(t,p): identical(p, a) end)", bool(true));
+  rejects(inc + "block: var x = prim-try-catch(lam(): x end, lam(t,p): 5 end)\nx end", /unsupported name x/);
+  returns(inc + "prim-try-catch(lam(): letrec x = x: x end end, lam(t,p): p end)",
+    lit('str "uninitialized"'));
+  for (const header of ["", "use static empty-context\n"]) {
+    returns(header + inc + "prim-try-catch(lam(): letrec x = x: x end end, lam(t,p): t end)",
+      lit('str "uninitialized"'));
+    returns(header + inc + "letrec x = prim-try-catch(lam(): y end, lam(t,p): 5 end), y = 2: x + y end", exact(7));
+  }
+  returns(inc + trace + "fun thunk() block:\n  _ = mark(1)\n  lam() block:\n    _ = mark(3)\n" +
+    "    raise(0)\n  end\nend\nfun handler() block:\n  _ = mark(2)\n  lam(t,p): mark(4) end\nend\n" +
+    "_ = prim-try-catch(thunk(), handler())\nn", exact(1234));
+  fails(inc + 'prim-try-catch(lam(): 1 / 0 end, raise("construct"))', "userRaise");
+  fails(inc + 'prim-try-catch(lam(): raise("body") end, lam(t,p): 1 / 0 end)');
+}
+
 function regression() {
-  implicitSelfScope();
+  effects();
+  initializerScope();
   recursiveScope();
   initialization();
   sections();

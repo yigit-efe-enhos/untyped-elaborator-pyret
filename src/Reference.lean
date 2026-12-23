@@ -41,7 +41,12 @@ inductive Surface where
   | str (value : String)
   | name (loc id : String)
   | holeArg (index : Nat)
-  | binding (binder : Pattern) (value : Surface) (statement : Bool)
+  | binding (binder : Pattern) (value : Surface)
+  | variable_ (binder : Binder) (value : Surface)
+  | assign (loc name : String) (value : Surface)
+  | array (values : List Surface)
+  | construct (ctor : Surface) (values : List Surface)
+  | maker (loc : String) (obj : Surface) (field : String)
   | recursive (binder : Binder) (value : Surface)
   | letrecExpr (loc : String) (defs : List Surface) (body : Surface)
   | lambda (args : List Pattern) (body : Surface)
@@ -83,7 +88,7 @@ private def ungroup : Surface → Surface
 Expressions w/ underscore placeholders →  lambdas
 
 Decisions:
-Defer evaluation of all other operands (including the callee) until the generated function is called (consistent with both Pyret and Static Pyret)
+Defer evaluation of all other operands (including the callee) until the generated function is called following Static Pyret (Pyret too agrees)
 -/
 private def sectionExpr (loc : String) (parts : List Surface)
     (assemble : List Surface → Surface) : Surface := Id.run do
@@ -104,12 +109,12 @@ JSON AST node → Surface
 Decision:
 Preserve the tag and location of unsupported constructs so translation can reject them separately from decoding errors (see the fallback case)
 -/
-private partial def decodeNode (j : Json) : Result Surface := do
+private partial def decodeNode (j : Json) (asCallee := false) : Result Surface := do
   let field := j.getObjVal?
   let tag ← j.getObjValAs? String "tag"
   let loc ← j.getObjValAs? String "loc"
   let child := fun key => do decodeNode (← field key)
-  let children := fun key => do (← j.getObjValAs? (List Json) key).mapM decodeNode
+  let children := fun key => do (← j.getObjValAs? (List Json) key).mapM (decodeNode ·)
   match tag with
   | "s-num" | "s-frac" | "s-rfrac" =>
     if tag == "s-num" && (field "bits").isOk then
@@ -125,7 +130,16 @@ private partial def decodeNode (j : Json) : Result Surface := do
     if units.any (· > 0xFFFF) then throw s!"{loc} invalid UTF-16 unit"
     return .str (fromUtf16Units (units.map Nat.toUInt16))
   | "s-bool" => return .bool (← j.getObjValAs? Bool "value")
-  | "s-let" | "s-let-bind" => return .binding (← decodePattern (← field "binder")) (← child "value") (tag == "s-let")
+  | "s-let" | "s-let-bind" => return .binding (← decodePattern (← field "binder")) (← child "value")
+  | "s-var" | "s-var-bind" => return .variable_ (← decodeBinder (← field "binder")) (← child "value")
+  | "s-assign" => return .assign loc (← j.getObjValAs? String "name") (← child "value")
+  | "s-array" => return .array (← children "values")
+  | "s-construct" => return .construct (← child "ctor") (← children "values")
+  | "s-dot" =>
+    let obj ← child "obj"
+    let key ← j.getObjValAs? String "field"
+    if asCallee then return .maker loc obj key
+    return sectionExpr loc [obj] fun parts => .maker loc parts.head! key
   | "s-rec" | "s-letrec-bind" => return .recursive (← decodeBinder (← field "binder")) (← child "value")
   | "s-letrec" => return .letrecExpr loc (← children "binds") (← child "body")
   | "s-let-expr" => return .block loc ((← children "binds") ++ [← child "body"])
@@ -136,13 +150,17 @@ private partial def decodeNode (j : Json) : Result Surface := do
     if tag == "s-fun" then return .recursive ⟨loc, some (← j.getObjValAs? String "name"), false⟩ fn
     return fn
   | "s-app" =>
-    return sectionExpr loc ((← child "callee") :: (← children "args")) fun parts =>
-      .app loc parts.head! parts.tail
+    let fn ← decodeNode (← field "callee") true
+    let args ← children "args"
+    if let .maker atLoc obj key := ungroup fn then
+      return sectionExpr loc (obj :: args) fun parts =>
+        .app loc (.maker atLoc parts.head! key) parts.tail
+    return sectionExpr loc (fn :: args) fun parts => .app loc parts.head! parts.tail
   | "s-op" =>
     let op ← j.getObjValAs? String "op"
     return sectionExpr loc [← child "left", ← child "right"] fun parts =>
       .binary loc op parts[0]! parts[1]!
-  | "s-paren" => return .group (← child "expr")
+  | "s-paren" => return .group (← decodeNode (← field "expr") asCallee)
   | "s-user-block" => return .userBlock (← child "body")
   | "s-block" => return .block loc (← children "stmts")
   | "s-tuple" => return .tuple (← children "fields")
@@ -162,14 +180,21 @@ private partial def decodeNode (j : Json) : Result Surface := do
     return .branches (if ask then "ask" else "if") arms fallback
   | _ => return .unsupported loc tag
 
-inductive SourceContext where
-  | global | empty
+/-
+Represent the source program's compilation context
+
+globals: flag for whether global bindings are available
+builtinPrims: flag for whether builtin-prims was explicitly included
+-/
+structure SourceContext where
+  globals : Bool
+  builtinPrims : Bool
 
 /-
 JSON packet → SourceContext × Surface
 
-Temporary:
-Validate the two closed contexts and pass the context and program body to translation
+Temporary (slightly changed limitatiom from previous milestone ~ still limiation):
+Validate the supported contexts and record whether builtin-prims was included
 Remains as such until I implement modules/imports/preludes support
 -/
 def decode (packet : Json) : Result (SourceContext × Surface) := do
@@ -179,12 +204,13 @@ def decode (packet : Json) : Result (SourceContext × Surface) := do
   unless (← program.getObjValAs? String "tag") == "s-program" do throw "expected s-program"
   let noPrelude ← packet.getObjValAs? Bool "noPrelude"
   let ctx ← match ← program.getObjValAs? (Option String) "context" with
-    | some "empty-context" => pure SourceContext.empty
-    | none => if noPrelude then pure SourceContext.global else throw "invalid context"
+    | some "empty-context" => pure false
+    | none => if noPrelude then pure true else throw "invalid context"
     | _ => throw "invalid context"
   let block ← decodeNode (← program.getObjVal? "block")
   unless block matches .block .. do throw "expected s-block"
-  return (ctx, block)
+  let prims ← program.getObjValAs? Bool "builtinPrims"
+  return (⟨ctx, prims⟩, block)
 
 
 /-
@@ -271,20 +297,17 @@ private def roughLiteral (loc : String) (f : Float) : Result Expr := do
 Determine how a binding's value is accessed
 direct:  read the value directly
 forward: dereference an internal cell
-checked: dereference an internal cell and convert uninitialized reads into userRaise
+writable: read a var cell, also a valid assignment target
 -/
 inductive Access where
-  | direct | forward | checked
+  | direct | forward | writable
 
 structure Slot where
   name : Option String
   access : Access
-  -- An implicit self-reference is readable during initialization, but
-  -- does not count as a prior declaration until the initializer ends.
-  pending : Bool := false
 
 inductive GroupKind where
-  | implicitSelf | declarations | explicitLetrec
+  | declarations | explicitLetrec
   deriving BEq
 
 /-
@@ -298,13 +321,14 @@ structure Scope where
   context : SourceContext
   slots : List Slot := []
 
+private def Scope.resolve (s : Scope) (name : String) : Option (Slot × Nat) :=
+  s.slots.zipIdx.find? fun (slot, _) => slot.name == some name
+
 private def Scope.lookup (s : Scope) (name : String) : Option Expr := do
-  let (slot, i) ← s.slots.zipIdx.find? fun (slot, _) => slot.name == some name
+  let (slot, i) ← s.resolve name
   match slot.access with
   | .direct => return .bvar i
-  | .forward => return .deref (.bvar i)
-  | .checked =>
-    return .tryCatch (.deref (.bvar i)) (.lam [.str, .top] (.raise (.bvar 1)))
+  | .forward | .writable => return .deref (.bvar i)
 
 private def tolerance (name : String) : Option Prim := do
   guard (["within", "within-now", "within-abs", "within-abs-now", "within-rel",
@@ -312,31 +336,102 @@ private def tolerance (name : String) : Option Prim := do
   Prim.fromWireName? (name ++ "3")
 
 /-
-Validate the tolerance once when constructing the comparator
-Catches invalid tolerances even if the comparator is never called  (consistent with Static Pyret)
+Decision:
+Use Core's general equality step for structural tolerance comparisons.
+
+Notably numeric tolerance comparisons continue to use Core primitives.
+
+Temporary (defered untill):
+Implement the equality traversal here
+Remains as such until I implement module support and can reuse equality.arr
 -/
-private def comparator (p : Prim) (tol : Expr) : Expr :=
-  .let_ .top (.primApp .checkNonNegTol [tol])
-    (.lam [.top, .top] (.primApp p [.bvar 2, .bvar 0, .bvar 1]))
+namespace Tolerance
 
-private def Scope.bound (s : Scope) (name : String) (includePending := true) : Bool :=
-  s.slots.any (fun slot => slot.name == some name && (includePending || !slot.pending)) ||
-  match s.context with
-  | .empty => false
-  | .global => name == "nothing" || (builtin name).isSome || (tolerance name).isSome ||
-    ["raise", "print", "display", "print-error", "display-error", "time-now",
-     "ref-get", "ref-set", "raw-array", "raw-array-of", "raw-array-get", "raw-array-set",
-     "raw-array-length"].contains name
+private def decl (name : String) (variants : List (String × List String)) : AdtDecl :=
+  { name, variances := [], variants := variants.map fun (tag, fields) =>
+      ⟨tag, fields.isEmpty, fields.map (·, .top)⟩ }
 
-private def Scope.push (s : Scope) (b : Binder) : Result Scope := do
-  if let some name := b.name then
-    if !b.shadows && s.bound name (includePending := false) then throw s!"{b.loc} shadowing {name} requires shadow"
-  return { s with slots := { name := b.name, access := .direct } :: s.slots }
+def adts : Adts := [
+  decl "_EqStep" [("done", ["result"]), ("children", ["kind", "i", "j", "unknown", "left", "right"]),
+                  ("hook", ["i", "j", "invoke"])],
+  decl "EqualityResult" [("equal", []), ("unequal", ["reason", "a", "b"]), ("unknown", ["reason", "a", "b"])],
+  decl "EqualityMode" [("always", []), ("now", [])]]
+
+private def num (n : Nat) : Expr := .lit (.num (mkExact n 1))
+private def eq (x y : Expr) : Expr := .primApp .numEqual [x, y]
+
+private def scan : Expr :=
+  let child := fun i => Expr.rawArrayGet (.bvar i) (.bvar 2)
+  let result := Expr.app (.bvar 5) [child 0, child 1, .bvar 3]
+  let more := Expr.app (.bvar 7) [.bvar 1, .bvar 2, .primApp .numAdd [.bvar 3, num 1],
+                                  .bvar 4, .primApp .numMax [.bvar 5, .bvar 0]]
+  .if_ (eq (.bvar 2) (.rawArrayLen (.bvar 0))) (.bvar 4)
+    (.let_ .top result (.if_ (eq (.bvar 0) (num 1)) (num 1) more))
+
+private def children : Expr :=
+  let initial := Expr.if_ (.primApp .strEqual [.bvar 3, .lit (.str "")]) (num 0) (num 2)
+  let run := fun seen => Expr.app (.bvar 10) [.bvar 4, .bvar 5, num 0, seen, initial]
+  let previous := Expr.app (.bvar 10) [.bvar 0, .bvar 1]
+  let hit := Expr.if_ (eq (.bvar 0) (.bvar 3)) (eq (.bvar 1) (.bvar 4)) (.lit (.bool false))
+  let extend := Expr.lam [.num, .num] (.if_ hit (.lit (.bool true)) previous)
+  .if_ (eq (.bvar 0) (num 0)) (run (.bvar 8))
+    (.if_ (.app (.bvar 8) [.bvar 1, .bvar 2]) (num 0) (run extend))
+
+def comparator (now : Bool) (kind : Nat) : Expr :=
+  let step := Expr.eqStep 0 1 2 [.bvar 0, .bvar 1, .lit (.bool now), num kind, .bvar 5]
+  let done := Expr.if_ (.isVariant 1 0 (.bvar 0)) (num 0)
+    (.if_ (.isVariant 1 1 (.bvar 0)) (num 1) (num 2))
+  let visit := Expr.cases_ 0 [] .num step [(0, done), (1, children)] none
+  let start := Expr.app (.bvar 2) [.bvar 0, .bvar 1, .lam [.num, .num] (.lit (.bool false))]
+  let answer := Expr.if_ (eq (.bvar 0) (num 2))
+    (.primApp .raiseEqualityFailure [.lit (.str "")]) (eq (.bvar 0) (num 0))
+  .letrec [([], List.replicate 3 .top, .num), ([], List.replicate 5 .top, .num)]
+    [visit, scan] (.lam [.top, .top] (.let_ .num start answer))
+
+end Tolerance
 
 /-
-SubstList consumes arguments (and recursive closures) in source order
-Consistent with Core's substitution order
+Tolerance primitive × tolerance expression → Core comparator
+
+Decision:
+Reject invalid tolerances even if the comparator is never called following Static Pyret
 -/
+private def comparator (p : Prim) (tol : Expr) : Expr :=
+  let fn := match isStructWithin3Prim p with
+    | none => Expr.lam [.top, .top] (.primApp p [.bvar 2, .bvar 0, .bvar 1])
+    | some now =>
+      let kind := match p with
+        | .withinAbs3 | .withinAbsNow3 => 2
+        | .withinRel3 | .withinRelNow3 => 3
+        | _ => 1
+      Tolerance.comparator now kind
+  .let_ .top (.primApp .checkNonNegTol [tol]) fn
+
+/-
+Builtin name → optional Core function
+-/
+private def effectFunction : String → Option Expr
+  | "raise" => some (.lam [.top] (.raise (.bvar 0)))
+  | "ref-get" => some (.lam [.top] (.deref (.bvar 0)))
+  | "ref-set" => some (.lam [.top, .top] (.setRef (.bvar 0) (.bvar 1)))
+  | "raw-array-of" => some (.lam [.top, .top] (.rawArrayOf .top (.bvar 0) (.bvar 1)))
+  | "raw-array-get" => some (.lam [.top, .top] (.rawArrayGet (.bvar 0) (.bvar 1)))
+  | "raw-array-set" => some (.lam [.top, .top, .top] (.rawArraySet (.bvar 0) (.bvar 1) (.bvar 2)))
+  | "raw-array-length" => some (.lam [.top] (.rawArrayLen (.bvar 0)))
+  | _ => none
+
+private def Scope.bound (s : Scope) (name : String) : Bool :=
+  (s.resolve name).isSome ||
+  (s.context.builtinPrims && ["prim-try-catch", "prim-table-empty-from-row", "has-field", "str-parse-num"].contains name) ||
+  (s.context.globals && (name == "nothing" || (builtin name).isSome || (tolerance name).isSome ||
+    (effectFunction name).isSome || name == "raw-array" ||
+    ["print", "display", "print-error", "display-error", "time-now"].contains name))
+
+private def Scope.push (s : Scope) (b : Binder) (access := Access.direct) : Result Scope := do
+  if let some name := b.name then
+    if !b.shadows && s.bound name then throw s!"{b.loc} shadowing {name} requires shadow"
+  return { s with slots := { name := b.name, access } :: s.slots }
+
 private def Scope.frame (s : Scope) (bs : List Binder) : Result Scope :=
   bs.foldrM (fun b ctx => ctx.push b) s
 
@@ -360,8 +455,18 @@ private def withPatterns (ctx : Scope) (args : List Pattern) (next : Scope → R
     | arg :: rest =>
       projections s (i + (s.slots.length - base.slots.length)) arg fun inner => visit inner (i + 1) rest
   visit base 0 args
+/-
+Fields of the raw-array constructor
+make: return the supplied raw array
+make0 through make5: construct a raw array from the supplied elements
+-/
+private def arrayMakers : List (String × Expr) :=
+  ("make", .lam [.top] (.bvar 0)) :: (List.range 6).map fun n =>
+    (s!"make{n}", .lam (List.replicate n .top) (.rawArrayLit .top ((List.range n).map Expr.bvar)))
 
 private def builtinValue (name : String) : Option Expr := do
+  if name == "raw-array" then return .record none arrayMakers
+  if let some fn := effectFunction name then return fn
   if let some p := tolerance name then return .lam [.top] (comparator p (.bvar 0))
   let p ← builtin name
   let n := (δ_ty p).1.length
@@ -373,28 +478,6 @@ private def recGroup : List Surface → List (Binder × Surface) × List Surface
     ((b, ungroup fn) :: defs, tail)
   | rest => ([], rest)
 
-private partial def Pattern.binds (name : String) : Pattern → Bool
-  | .bind b fields => b.name == some name || fields.any (Pattern.binds name)
-
-private partial def freeIn (name : String) : Surface → Bool
-  | .name _ id => name == id
-  | .group e | .userBlock e | .project e _ | .binding _ e _ => freeIn name e
-  | .lambda args body => !args.any (Pattern.binds name) && freeIn name body
-  | .app _ fn args => freeIn name fn || args.any (freeIn name)
-  | .binary _ _ l r | .when_ l r => freeIn name l || freeIn name r
-  | .tuple fields => fields.any (freeIn name)
-  | .branches _ arms fallback =>
-    arms.any (fun (t, b) => freeIn name t || freeIn name b) || fallback.any (freeIn name)
-  | .letrecExpr loc defs body => freeIn name (.block loc (defs ++ [body]))
-  | .block loc (.binding pat rhs _ :: rest) =>
-    freeIn name rhs || (!pat.binds name && freeIn name (.block loc rest))
-  | .block loc stmts@(.recursive .. :: _) =>
-    let (defs, rest) := recGroup stmts
-    !(defs.any fun (b, _) => b.name == some name) &&
-      (defs.any (fun (_, rhs) => freeIn name rhs) || freeIn name (.block loc rest))
-  | .block loc (first :: rest) => freeIn name first || freeIn name (.block loc rest)
-  | _ => false
-
 /-
 Decision:
 The first declaration of each name is visible throughout the recursive group until explicitly shadowed
@@ -403,13 +486,12 @@ A shadowing declaration becomes visible only after its own initializer
 Consistent with Static Pyret but differs from ordinary Pyret
 -/
 private def groupScope (ctx : Scope) (names : List (Option String)) (access : Access)
-    (kind : GroupKind) (position : Nat) : Scope :=
-  let pending := kind == .implicitSelf && position == 0
+    (position : Nat) : Scope :=
   let slots : List Slot := names.zipIdx.map fun (name, i) =>
     let earlier := (names.take i).contains name
     let later := ((names.take position).drop (i + 1)).contains name
     let visible := (!earlier || i < position) && !later
-    { name := if visible then name else none, access, pending }
+    { name := if visible then name else none, access }
   { ctx with slots := slots ++ ctx.slots }
 
 /-
@@ -430,6 +512,7 @@ Decisions:
 Check primitive arity during translation using δ_ty following Static Pyret
 Raise a string when no branch matches and no fallback exists following Static Pyret
 Translate left ^ right into right(left); evaluating the callee before the argument following Static Pyret
+Evaluate both arguments to prim-try-catch before entering the protected computation following Static Pyret
 -/
 mutual
 partial def translate (ctx : Scope) : Surface → Result Expr
@@ -444,7 +527,7 @@ partial def translate (ctx : Scope) : Surface → Result Expr
   | .name loc id => do
     if let some value := ctx.lookup id then return value
     if id == "nothing" then return .lit .nothing
-    if let .global := ctx.context then
+    if ctx.context.globals then
       if let some fn := builtinValue id then return fn
     throw s!"{loc} unsupported name {id}"
   | .lambda args body => do
@@ -453,12 +536,36 @@ partial def translate (ctx : Scope) : Surface → Result Expr
     let (defs, rest) := recGroup binds
     unless rest.isEmpty do throw s!"{loc} invalid letrec binding"
     translateGroup ctx defs .explicitLetrec (translate · body)
-  | .binding (.bind b _) _ _ | .recursive b _ => throw s!"{b.loc} binding outside block"
+  | .variable_ b _ | .binding (.bind b _) _ | .recursive b _ => throw s!"{b.loc} binding outside block"
+  | .assign loc name rhs => do
+    let some ({ access := .writable, .. }, i) := ctx.resolve name
+      | throw s!"{loc} assignment requires a mutable binding for {name}"
+    return .setRef (.bvar i) (← translate ctx rhs)
+  | .array vs => return .rawArrayLit .top (← vs.mapM (translate ctx))
+  | .construct ctor vs => do
+    if let .name _ "raw-array" := ctor then
+      if ctx.context.globals && (ctx.resolve "raw-array").isNone then
+        return ← translate ctx (.array vs)
+    let target ← translate ctx ctor
+    let elems ← vs.mapM (translate ctx)
+    if vs.length ≤ 5 then return .app (.getField target s!"make{vs.length}") elems
+    return .app (.getField target "make") [.rawArrayLit .top elems]
+  | .maker loc obj field => do
+    unless arrayMakers.any (·.1 == field) do throw s!"{loc} unsupported s-dot"
+    return .getField (← translate ctx obj) field
   | .app loc (.group e) args => translate ctx (.app loc e args)
   | .app loc (.name _ name) args => do
-    if (ctx.lookup name).isSome || name == "nothing" then
+    if (ctx.resolve name).isSome || name == "nothing" then
       return .app (← translate ctx (.name loc name)) (← args.mapM (translate ctx))
-    if let .empty := ctx.context then throw s!"{loc} unsupported call {name} in empty-context"
+    if ctx.context.builtinPrims && name == "prim-try-catch" then
+      unless args.length == 2 do throw s!"{loc} wrong arity for {name}"
+      if args.any (· matches .holeArg _) then throw s!"{loc} prim-try-catch requires a direct call"
+      let fn := Expr.lam [.top, .top] (.tryCatch (.app (.bvar 0) []) (.bvar 1))
+      return .app fn (← args.mapM (translate ctx))
+    unless ctx.context.globals do throw s!"{loc} unsupported call {name} in empty-context"
+    if let some fn@(.lam params _) := effectFunction name then
+      unless args.length == params.length do throw s!"{loc} wrong arity for {name}"
+      return .app fn (← args.mapM (translate ctx))
     if let some p := tolerance name then
       let [arg] := args | throw s!"{loc} wrong arity for {name}"
       return comparator p (← translate ctx arg)
@@ -474,7 +581,7 @@ partial def translate (ctx : Scope) : Surface → Result Expr
     if op == "op^" then return ← translate ctx (.app loc right [left])
     binary loc op (← translate ctx left) (← translate ctx right)
   | .block loc [] => throw s!"{loc} empty block"
-  | .block _ stmts => translateBlock false ctx stmts
+  | .block _ stmts => translateBlock ctx stmts
   | .tuple fields => return .tuple none (← fields.mapM (translate ctx))
   | .project tup idx => return .tupleGet (← translate ctx tup) idx
   | .when_ test body => do
@@ -494,10 +601,7 @@ Lexical environment × recursive bindings × group kind × continuation → Core
 Decisions:
 Use Core letrec when all bindings are lambdas
 Otherwise use internal cells to support recursive value initialization
-Following Static Pyret distinguish early reads in rec (uninitialized) from those in explicit letrec (userRaise)
-
-Temporary:
-Explicit letrec with non-function bindings is unsupported in empty-context
+Premature reads in both rec and explicit letrec report uninitialized following Static Pyret
 -/
 private partial def translateGroup (ctx : Scope) (defs : List (Binder × Surface))
     (kind : GroupKind) (next : Scope → Result Expr) : Result Expr := do
@@ -509,10 +613,7 @@ private partial def translateGroup (ctx : Scope) (defs : List (Binder × Surface
       throw s!"{b.loc} duplicate letrec binding"
     checked ← checked.push b
   let functions := defs.all fun (_, rhs) => rhs matches .lambda ..
-  if explicitLetrec && !functions then
-    if let .empty := ctx.context then throw "value letrec unsupported in empty-context"
-  let access := if functions then Access.direct else if explicitLetrec then .checked else .forward
-  let scopeAt := groupScope ctx names access kind
+  let scopeAt := groupScope ctx names (if functions then .direct else .forward)
   if functions then
     let entries ← defs.zipIdx.mapM fun ((b, rhs), i) => do
       let .lambda args body := rhs | throw s!"{b.loc} expected function"
@@ -524,33 +625,31 @@ private partial def translateGroup (ctx : Scope) (defs : List (Binder × Surface
   return initializeCells values (← next (scopeAt defs.length))
 
 /-
-Top-level flag × lexical environment × list of Surface statements → Core expression
+Lexical environment × list of Surface statements → Core expression
 
 Decisions:
 Group consecutive recursive declarations together
-A non-recursive binding ends the recursive group
-
-Allow implicit self-reference in ordinary local bindings when the name
-is not already bound BUT not in top-level or explicit let bindings
+Translate both mutable and immutable non-recursive initializers before introducing their bindings following Static Pyret
 -/
-private partial def translateBlock (topLevel : Bool) (ctx : Scope) : List Surface → Result Expr
+private partial def translateBlock (ctx : Scope) : List Surface → Result Expr
   | [] => return .lit .nothing
-  | .binding b value statement :: rest => do
-    if let .bind binder [] := b then
-      if let some name := binder.name then
-        if statement && !topLevel && !binder.shadows && !ctx.bound name && freeIn name value then
-          return ← translateGroup ctx [(binder, value)] .implicitSelf (translateBlock topLevel · rest)
+  | .variable_ b value :: rest => do
+    unless b.name.isSome do throw s!"{b.loc} expected named variable"
     let init ← translate ctx value
-    return .let_ .top init (← withPatterns ctx [b] (translateBlock topLevel · rest))
+    let body ← translateBlock (← ctx.push b .writable) rest
+    return .let_ (.ref .top) (.allocRef .top init) body
+  | .binding b value :: rest => do
+    let init ← translate ctx value
+    return .let_ .top init (← withPatterns ctx [b] (translateBlock · rest))
   | stmts@(.recursive .. :: _) => do
     let (defs, rest) := recGroup stmts
-    translateGroup ctx defs .declarations (translateBlock topLevel · rest)
+    translateGroup ctx defs .declarations (translateBlock · rest)
   | [last] => translate ctx last
-  | first :: rest => return .seq (← translate ctx first) (← translateBlock topLevel ctx rest)
+  | first :: rest => return .seq (← translate ctx first) (← translateBlock ctx rest)
 end
 
 def translateProgram (ctx : SourceContext) : Surface → Result Expr
-  | .block _ stmts => translateBlock true { context := ctx } stmts
+  | .block _ stmts => translateBlock { context := ctx } stmts
   | body => translate { context := ctx } body
 
 def demoFuel : Nat := 10000
@@ -585,7 +684,7 @@ Pyret source
 → SourceContext × Surface
 → translateProgram
 → Core Expr
-→ ModuleUnit
+→ ModuleUnit (including the temporary Tolerance.adts)
 → evaluate (evalDAG)
 → Evaluation result + exit code
 -/
@@ -598,4 +697,4 @@ def main : IO UInt32 := do
     | .error message => IO.eprintln s!"translation: {message}"; return 1
     | .ok body =>
       evaluate [] { name := "interactions", baseAdts := 0, baseDefs := 0,
-                    adts := [], decls := [], main := some (body, .top) }
+                    adts := Tolerance.adts, decls := [], main := some (body, .top) }

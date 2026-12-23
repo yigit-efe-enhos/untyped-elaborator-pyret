@@ -1,11 +1,10 @@
 // Expected observations for this pin
-// Column order is ordinary JS, Static JS, typed Lean, untyped elaborator
+// Column order is Ordinary JS, Static Pyret, Typed Lean, Untyped elaborated
 // The only print wrapper goes on the last expression
 
 const type = "type:type-error";
-const early = "runtime:uninitialized";
-const empty = "use static empty-context\n";
-const letrec = "letrec x = x: x end";
+const compare = "({1; 0}, {10; 1})";
+const mixed = "({lam(): 1 end; 0}, {9; 0})";
 
 function example(id, expression, expected, declarations = "", header = "") {
   return { id, expression, expected, declarations, header };
@@ -19,11 +18,17 @@ module.exports = [
 
   example("capture", "f()", ["value:2", "value:1", "value:1", "value:1"],
     "rec a = lam(): 1 end\nrec f = lam(): a() end\nrec shadow a = lam(): 2 end\n"),
-  example("self", "block:\n  x = if false: x else: (lam(x): x end)(3) end\n  x\nend",
-    ["resolve:unbound", "value:3", "value:3", "value:3"], "", empty),
-  example("letrec", letrec, [early, "runtime:user-raise", "runtime:user-raise", "runtime:user-raise"]),
-  example("letrec-empty", letrec,
-    [early, "compile:well-formed", "compile:well-formed", "translation:value-letrec"], "", empty),
+  example("let-var", "let var x = 2:\n  block:\n    x := x + 1\n    x\n  end\nend",
+    ["resolve:immutable", "value:3", "value:3", "value:3"]),
+
+  example("relative-direct", "within-rel(2)" + compare,
+    ["runtime:div-by-zero", "value:false", "runtime:div-by-zero", "value:false"]),
+  example("relative-stored", "cmp" + compare,
+    ["runtime:div-by-zero", "value:false", "value:false", "value:false"], "cmp = within-rel(2)\n"),
+  example("mixed-direct", "within-abs(1)" + mixed,
+    ["value:false", "value:false", "value:false", "value:true"]),
+  example("mixed-stored", "cmp" + mixed,
+    ["value:false", "value:true", "value:true", "value:true"], "cmp = within-abs(1)\n"),
 
   example("length", 'string-length("\\uDBF6\\uDC00")',
     ["value:2", "value:2", "value:1", "value:1"]),
@@ -31,4 +36,10 @@ module.exports = [
     ["value:false", "value:false", "value:true", "value:true"]),
   example("sqrt", "num-sqrt(2 / num-expt(10, 620))",
     ["runtime:overflow", "runtime:domain-error", "value:~0", "value:~0"]),
+
+  example("caught-payload", `prim-try-catch(lam() block:
+  _ = 1 / 0
+  0
+end, lam(t,p): string-length(to-repr(p)) end)`,
+    ["resolve:missing-builtin-prims", "value:26", "value:13", "value:13"], "include builtin-prims\n"),
 ];

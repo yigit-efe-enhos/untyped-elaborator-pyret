@@ -23,12 +23,15 @@ printf '%s\n' 'roughly-equal(1, 1.0000001)' | node src/run.cjs --no-prelude
 Expect exact 7/1, false and true respectively. Each run prints a Core main
 followed by a value and store. A failed run exits nonzero.
 
-Setup fetches [pyret-lang at 1e07ac09](https://github.com/jpolitz/pyret-lang/tree/1e07ac09de8e0ad548d2c2dda4732e9346b63fcd)
+Setup fetches [pyret-lang at 80bb4517](https://github.com/jpolitz/pyret-lang/tree/80bb4517f176bfb8837a70c2a2b12b90c34ff010)
 into `pyret-lang/`. The build exports its `lang` tree into `.build/reference/`,
 installs locked npm dependencies and builds the parsers and Lean modules.
 Allow network access for GitHub, npm and any Elan toolchain download.
 Third-party packages may emit deprecation warnings. The build refuses to
-overwrite an existing cache. Reuse the build for subsequent runs.
+overwrite an existing cache. Reuse a build only for the same revision.
+When moving from an earlier pin, keep the old checkout and cache together
+and run setup in a fresh directory. This pin selects the exact [scope and
+initialization fix](https://github.com/jpolitz/pyret-lang/commit/80bb4517f176bfb8837a70c2a2b12b90c34ff010).
 
 ## Open the project in VS Code
 
@@ -55,7 +58,8 @@ lake env lean src/Reference.lean
   `empty-context`. An unbound `nothing` evaluates to the literal. A local
   binding named `nothing` is allowed here. Global mode requires `shadow`.
   Headerless input requires `--no-prelude` to select the global builtin subset.
-  An explicit header takes precedence. Other contexts, imports and exports are unsupported.
+  An explicit header takes precedence. The sole supported include is
+  `include builtin-prims` for exception handling. Other contexts, imports and exports are unsupported.
 - [The runner](src/run.cjs) parses stdin and checks well-formedness before
   encoding a small syntax tree. The [local patch](scripts/tuple-receiver.patch)
   makes that check visit tuple receivers, including in skipped branches.
@@ -94,21 +98,19 @@ A final top-level binding yields `nothing`.
   form a group. A sequential binding ends it. The first declaration of each
   name is visible throughout the group until a later `shadow` initializer
   finishes. Closures keep the slots visible at their definition.
-- This shadow rule provisionally follows pinned Static. With `rec a = lam(): 1 end`,
-  then `rec f = lam(): a() end`, then `rec shadow a = lam(): 2 end`,
-  calling `f()` returns 1 here and in Static. Ordinary Pyret returned 2.
-  The intended language rule remains open.
-- Lambda-only groups use Core `letrec`. Other groups allocate private slots,
-  then initialize them once in source order. An early read reports
-  `uninitialized`. A self-reference in a local statement initializer also
-  gets a recursive slot. During initialization, a nested binding may use
-  the same name. Once initialization finishes, reusing that name requires
-  `shadow`. This exception excludes top-level bindings and explicit `let`
-  expressions. Ordinary Pyret rejects the implicit self-reference as unbound.
-- Explicit `letrec` rejects duplicate names. In empty context it requires
-  lambda initializers. Global mode also supports value `letrec`, where an
-  early read reports `userRaise`. The untyped elaborator compares error categories
-  and does not construct the full runtime error object.
+- With `rec a = lam(): 1 end`, then `rec f = lam(): a() end`, then
+  `rec shadow a = lam(): 2 end`, calling `f()` returns 1. This is the
+  intended Static behavior. Ordinary JS returns 2.
+- Ordinary bindings, including local statements and `var`, enter scope
+  after their initializer. Even a skipped branch or a delayed closure cannot
+  refer to the new binding. A shadowing initializer can read a prior binding.
+- Explicit `letrec` accepts values and functions in both contexts and rejects
+  duplicate names. Lambda-only recursive groups use Core `letrec`. Other
+  recursive groups allocate private slots, then initialize them once in
+  source order. An early read raises `uninitialized` for both `rec` and
+  `letrec`. For a caught early read of `x`, Static Pyret’s JavaScript backend supplies the message
+  `Uninitialized identifier: x`. Both Lean paths receive `uninitialized`
+  as the payload because Core does not carry the identifier.
 - Tuple patterns in bindings and parameters project from one shared value.
   Nested patterns, `as` and discarded fields work. Missing projections get
   stuck. Extra tuple fields go unchecked by the untyped translation.
@@ -121,8 +123,62 @@ A final top-level binding yields `nothing`.
   an application, binary operation or tuple projection introduces a parameter.
   For example, `(_ - _)(7, 2)` returns 5.
 
-Annotations, type parameters, checks, objects, mutation and modules remain
-outside this subset.
+## Mutation, arrays and exceptions
+
+Run this example with `node src/run.cjs --no-prelude`. It returns 7.
+
+```pyret
+include builtin-prims
+var x = 1
+a = [raw-array: x]
+b = a
+prim-try-catch(lam() block:
+  x := 7
+  _ = raw-array-set(b, 0, x)
+  raise("stop")
+end, lam(tag, payload): raw-array-get(a, 0) end)
+```
+
+- A `var` statement or `let var` binding creates one cell. Reading it gets its
+  current value. Closures share the cell. Assignment updates the nearest binding
+  if writable and returns `nothing`. Private recursive slots remain read-only
+  to source programs. Writing to an unbound variable in its own initializer
+  fails during translation.
+- Global mode provides `raw-array-of`, `raw-array-get`, `raw-array-set` and
+  `raw-array-length`. The initializer of `raw-array-of(value, count)` runs once,
+  even for zero elements. Copies share the same value. Updates return the original
+  array. Constructor aliases support bracket syntax and the `make` and
+  `make0` through `make5` fields of `raw-array`. In `_.make2(_, 8)`, the first
+  argument supplies the constructor and the second supplies the first element.
+  General objects remain unsupported.
+- Global mode also provides `raise`, `ref-get` and `ref-set`. A variable read
+  does not expose a reference. This fragment has no public reference allocator.
+- In either context, `include builtin-prims` enables direct calls to
+  `prim-try-catch(thunk, handler)`. Both arguments evaluate once in order before
+  the protected thunk call. A handler receives the error tag and payload and sees
+  preceding writes. With no explicit payload, Lean Core supplies the error tag.
+  Static Pyret’s JavaScript backend can supply a longer message. The
+  [caught-payload example](corpus/README.md#caught-errors) measures the difference.
+
+Annotations, type parameters, checks and general module loading remain outside
+this subset.
+
+## Structural comparisons
+
+Structural `within` comparators use Core's `eqStep` to visit children in
+order, remember array pairs on the current path, and stop at the first
+unequal pair. A later mismatch can settle an earlier unknown comparison.
+The internal variant declarations supply the field counts Core needs for
+substitution. Numeric-only comparators, ordinary equality and identity
+retain the native operations for this subset. Custom equality hooks remain
+outside the supported language.
+
+Static Pyret can specialize a comparison using inferred types. The two lowerings
+can give different results on accepted programs. For example,
+`within-rel(2)({1;0}, {10;1})` returns `false` in Untyped elaborated and Static Pyret,
+while Typed Lean raises division by zero. Storing the comparator first gives
+`false` on all three paths. See the [comparison cases](corpus/README.md#structural-comparisons)
+for a second difference involving functions and the limits of this approach.
 
 ## Compare execution paths
 
@@ -137,7 +193,7 @@ node tests/regression.cjs
 node tests/regression.cjs --provisional
 ```
 
-The suite passed 227 default checks and 11 provisional observations.
+The suite passed 307 default checks and 11 provisional observations.
 The summaries count expected evaluator errors under `failures`. A passing suite
 exits zero. The provisional group records current builtin names and aliases,
 no-match errors, tuple bounds and equality behavior. These finite checks do

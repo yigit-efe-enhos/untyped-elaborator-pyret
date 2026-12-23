@@ -1,7 +1,7 @@
 # Third-party notices
 
 The [tuple receiver patch](scripts/tuple-receiver.patch) includes lines from
-[pyret-lang’s well-formedness visitor](https://github.com/jpolitz/pyret-lang/blob/1e07ac09de8e0ad548d2c2dda4732e9346b63fcd/lang/src/ts-compiler/src/well-formed.ts#L816).
+[pyret-lang’s well-formedness visitor](https://github.com/jpolitz/pyret-lang/blob/80bb4517f176bfb8837a70c2a2b12b90c34ff010/lang/src/ts-compiler/src/well-formed.ts#L816).
 The patch changes tuple projection to visit the receiver after checking the index.
 The build applies this change to a temporary copy and restores the source after compilation.
 

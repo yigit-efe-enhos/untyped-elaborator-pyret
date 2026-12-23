@@ -3,8 +3,8 @@
 const fs = require("node:fs");
 const { spawnSync } = require("node:child_process");
 const cases = require("./cases.cjs");
-const lanes = ["Regular Pyret source → ordinary JS", "Static typed → generated JS",
-  "Static typed → Lean Core", "Untyped elaborator → same Lean Core"];
+const lanes = ["Ordinary JS", "Static Pyret",
+  "Typed Lean", "Untyped elaborated"];
 const fuel = 10000;
 const dir = fs.mkdtempSync("comparison/run-");
 const serialize = data => JSON.stringify(data, (_, v) => typeof v === "bigint" ? String(v) : v, 2);
@@ -27,7 +27,12 @@ function ordinary(test, raw) {
     "--builtin-arr-dir", "src/arr/trove/", "--compiled-dir", dir + "/compiled/",
     "-no-check-mode", "-no-display-progress", "--require-config", "src/scripts/standalone-configA.json"]);
   if (c.status !== 0) {
+    if (test.id === "caught-payload" &&
+        c.stderr.includes("Could not find module builtin-prims in any of src/arr/trove/, src/js/trove/")) {
+      return "resolve:missing-builtin-prims";
+    }
     if (/The identifier .* is unbound/.test(c.stderr)) return "resolve:unbound";
+    if (/expects the name .* to refer to a variable definition/.test(c.stderr)) return "resolve:immutable";
     return "unavailable:compiler-failure";
   }
   const r = raw.run = node([output]);
@@ -52,7 +57,7 @@ function untypedElaborator(source, raw) {
     return "unknown:untyped-elaborator-value";
   }
   if (/^translation: .*wrong arity/.test(r.stderr)) return "translation:arity";
-  if (/^translation: .*value letrec unsupported/.test(r.stderr)) return "translation:value-letrec";
+  if (/^translation: .*unsupported name x$/.test(r.stderr.trim())) return "translation:unbound";
   if (r.stdout.startsWith("dependencies=")) {
     if (r.stderr.trim() === "stuck") return "runtime:stuck";
     const err = r.stderr.match(/^runtime error: StaticPyret\.DynErr\.(\w+)/);
