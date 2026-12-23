@@ -352,8 +352,8 @@ private def decl (name : String) (variants : List (String × List String)) : Adt
       ⟨tag, fields.isEmpty, fields.map (·, .top)⟩ }
 
 def adts : Adts := [
-  decl "_EqStep" [("done", ["result"]), ("children", ["kind", "i", "j", "unknown", "left", "right"]),
-                  ("hook", ["i", "j", "invoke"])],
+  decl "_EqStep" [("done", ["result"]), ("children", ["track", "unknown", "left", "right"]),
+                  ("hook", ["invoke"])],
   decl "EqualityResult" [("equal", []), ("unequal", ["reason", "a", "b"]), ("unknown", ["reason", "a", "b"])],
   decl "EqualityMode" [("always", []), ("now", [])]]
 
@@ -369,20 +369,22 @@ private def scan : Expr :=
     (.let_ .top result (.if_ (eq (.bvar 0) (num 1)) (num 1) more))
 
 private def children : Expr :=
-  let initial := Expr.if_ (.primApp .strEqual [.bvar 3, .lit (.str "")]) (num 0) (num 2)
-  let run := fun seen => Expr.app (.bvar 10) [.bvar 4, .bvar 5, num 0, seen, initial]
-  let previous := Expr.app (.bvar 10) [.bvar 0, .bvar 1]
-  let hit := Expr.if_ (eq (.bvar 0) (.bvar 3)) (eq (.bvar 1) (.bvar 4)) (.lit (.bool false))
-  let extend := Expr.lam [.num, .num] (.if_ hit (.lit (.bool true)) previous)
-  .if_ (eq (.bvar 0) (num 0)) (run (.bvar 8))
-    (.if_ (.app (.bvar 8) [.bvar 1, .bvar 2]) (num 0) (run extend))
+  -- The four child fields precede the visit arguments (a, b, seen) and recursive functions.
+  let initial := Expr.if_ (.primApp .strEqual [.bvar 1, .lit (.str "")]) (num 0) (num 2)
+  let run := fun seen => Expr.app (.bvar 8) [.bvar 2, .bvar 3, num 0, seen, initial]
+  let previous := Expr.app (.bvar 8) [.bvar 0, .bvar 1]
+  let same := fun i j => Expr.primApp .identical [.bvar i, .bvar j]
+  let hit := Expr.if_ (same 0 6) (same 1 7) (.lit (.bool false))
+  let extend := Expr.lam [.top, .top] (.if_ hit (.lit (.bool true)) previous)
+  .if_ (.bvar 0) (.if_ (.app (.bvar 6) [.bvar 4, .bvar 5]) (num 0) (run extend))
+    (run (.bvar 6))
 
 def comparator (now : Bool) (kind : Nat) : Expr :=
   let step := Expr.eqStep 0 1 2 [.bvar 0, .bvar 1, .lit (.bool now), num kind, .bvar 5]
   let done := Expr.if_ (.isVariant 1 0 (.bvar 0)) (num 0)
     (.if_ (.isVariant 1 1 (.bvar 0)) (num 1) (num 2))
   let visit := Expr.cases_ 0 [] .num step [(0, done), (1, children)] none
-  let start := Expr.app (.bvar 2) [.bvar 0, .bvar 1, .lam [.num, .num] (.lit (.bool false))]
+  let start := Expr.app (.bvar 2) [.bvar 0, .bvar 1, .lam [.top, .top] (.lit (.bool false))]
   let answer := Expr.if_ (eq (.bvar 0) (num 2))
     (.primApp .raiseEqualityFailure [.lit (.str "")]) (eq (.bvar 0) (num 0))
   .letrec [([], List.replicate 3 .top, .num), ([], List.replicate 5 .top, .num)]

@@ -2,7 +2,7 @@
 # Run from the extracted folder with bash scripts/prepare.sh. Compatible with macOS Bash.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-revision=80bb4517f176bfb8837a70c2a2b12b90c34ff010
+revision=0d18e04642e50d7737d8f3c677666822152951f1
 url=https://github.com/jpolitz/pyret-lang.git
 dest=pyret-lang
 printf 'Project folder: %s\n' "$(pwd -P)"

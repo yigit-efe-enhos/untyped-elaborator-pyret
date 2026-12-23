@@ -1,7 +1,7 @@
 [Observed results](observed.md) $\cdot$ [Source and expectations](cases.cjs) $\cdot$ [Replay](#replay)
 
 These 13 examples show differences in values, errors or program acceptance at
-[80bb4517](https://github.com/jpolitz/pyret-lang/commit/80bb4517f176bfb8837a70c2a2b12b90c34ff010).
+[0d18e046](https://github.com/jpolitz/pyret-lang/commit/0d18e04642e50d7737d8f3c677666822152951f1).
 A difference in the stage that reports the same rejection is excluded.
 
 ## What each column runs
@@ -140,9 +140,9 @@ a discrepancy awaiting confirmation. **Bug in …** identifies a confirmed issue
   ```
 
   The three Static-side paths agree on the tag `div-by-zero`. Static Pyret
-  [passes the message](https://github.com/jpolitz/pyret-lang/blob/80bb4517f176bfb8837a70c2a2b12b90c34ff010/lang/src/js/static/static-runtime.js#L3611-L3612)
+  [passes the message](https://github.com/jpolitz/pyret-lang/blob/0d18e04642e50d7737d8f3c677666822152951f1/lang/src/js/static/static-runtime.js#L3626-L3627)
   `"/: division by zero, 1 0"`, giving 26. Typed Lean and Untyped elaborated
-  [use the tag as the payload](https://github.com/jpolitz/pyret-lang/blob/80bb4517f176bfb8837a70c2a2b12b90c34ff010/lang/formal/StaticPyret/Eval.lean#L929-L934)
+  [use the tag as the payload](https://github.com/jpolitz/pyret-lang/blob/0d18e04642e50d7737d8f3c677666822152951f1/lang/formal/StaticPyret/Eval.lean#L929-L934)
   `"div-by-zero"`, giving 13. Ordinary JS cannot resolve `builtin-prims`,
   so it never runs the handler. [Source and expectations](cases.cjs#L40-L44).
 
@@ -157,7 +157,7 @@ from the repository root.
 bash corpus/replay.sh
 ```
 
-A fresh checkout fetches [Pyret at `80bb451`](https://github.com/jpolitz/pyret-lang/tree/80bb4517f176bfb8837a70c2a2b12b90c34ff010/lang)
+A fresh checkout fetches [Pyret at `0d18e04`](https://github.com/jpolitz/pyret-lang/tree/0d18e04642e50d7737d8f3c677666822152951f1/lang)
 and installs its dependencies. Reuse only a complete build at that revision.
 The script builds the unpatched typed compiler separately so the untyped
 elaborator’s parser keeps its tuple receiver patch.

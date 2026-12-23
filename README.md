@@ -23,15 +23,14 @@ printf '%s\n' 'roughly-equal(1, 1.0000001)' | node src/run.cjs --no-prelude
 Expect exact 7/1, false and true respectively. Each run prints a Core main
 followed by a value and store. A failed run exits nonzero.
 
-Setup fetches [pyret-lang at 80bb4517](https://github.com/jpolitz/pyret-lang/tree/80bb4517f176bfb8837a70c2a2b12b90c34ff010)
+Setup fetches [pyret-lang at 0d18e046](https://github.com/jpolitz/pyret-lang/tree/0d18e04642e50d7737d8f3c677666822152951f1)
 into `pyret-lang/`. The build exports its `lang` tree into `.build/reference/`,
 installs locked npm dependencies and builds the parsers and Lean modules.
 Allow network access for GitHub, npm and any Elan toolchain download.
 Third-party packages may emit deprecation warnings. The build refuses to
 overwrite an existing cache. Reuse a build only for the same revision.
 When moving from an earlier pin, keep the old checkout and cache together
-and run setup in a fresh directory. This pin selects the exact [scope and
-initialization fix](https://github.com/jpolitz/pyret-lang/commit/80bb4517f176bfb8837a70c2a2b12b90c34ff010).
+and run setup in a fresh directory.
 
 ## Open the project in VS Code
 
@@ -166,8 +165,9 @@ this subset.
 ## Structural comparisons
 
 Structural `within` comparators use Core's `eqStep` to visit children in
-order, remember array pairs on the current path, and stop at the first
-unequal pair. A later mismatch can settle an earlier unknown comparison.
+order and stop at the first unequal pair. When Core requests cycle tracking,
+the traversal uses `identical` on both operands to recognize a pair already
+on the current path. A later mismatch can settle an earlier unknown comparison.
 The internal variant declarations supply the field counts Core needs for
 substitution. Numeric-only comparators, ordinary equality and identity
 retain the native operations for this subset. Custom equality hooks remain
