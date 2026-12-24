@@ -6,12 +6,13 @@ const cases = require("./cases.cjs");
 const lanes = ["Ordinary JS", "Static Pyret",
   "Typed Lean", "Untyped elaborated"];
 const fuel = 10000;
-const dir = fs.mkdtempSync("comparison/run-");
+const outputDir = process.env.PYRET_CORPUS_OUTPUT_DIR ?? "comparison";
+const dir = fs.mkdtempSync(outputDir + "/run-");
 const serialize = data => JSON.stringify(data, (_, v) => typeof v === "bigint" ? String(v) : v, 2);
 
-function node(args, input) {
+function node(args, input, env = process.env) {
   const res = spawnSync(process.execPath, args, {
-    input, encoding: "utf8", timeout: 90000, maxBuffer: 8 * 1024 * 1024,
+    input, env, encoding: "utf8", timeout: 90000, maxBuffer: 8 * 1024 * 1024,
   });
   if (res.error || res.signal) throw res.error ?? Error(res.signal);
   return { status: res.status, stdout: res.stdout, stderr: res.stderr };
@@ -27,15 +28,18 @@ function ordinary(test, raw) {
     "--builtin-arr-dir", "src/arr/trove/", "--compiled-dir", dir + "/compiled/",
     "-no-check-mode", "-no-display-progress", "--require-config", "src/scripts/standalone-configA.json"]);
   if (c.status !== 0) {
-    if (test.id === "caught-payload" &&
+    if (test.declarations.startsWith("include builtin-prims\n") &&
         c.stderr.includes("Could not find module builtin-prims in any of src/arr/trove/, src/js/trove/")) {
       return "resolve:missing-builtin-prims";
     }
+    if (c.stderr.includes("NYI(desugar-member): s-mutable-field(")) return "compile:mutable-field-nyi";
     if (/The identifier .* is unbound/.test(c.stderr)) return "resolve:unbound";
     if (/expects the name .* to refer to a variable definition/.test(c.stderr)) return "resolve:immutable";
     return "unavailable:compiler-failure";
   }
-  const r = raw.run = node([output]);
+  const r = raw.run = node([output], undefined, {
+    ...process.env, NODE_PATH: process.cwd() + "/node_modules",
+  });
   if (r.status === 0) {
     const match = r.stdout.match(/^(.+)The program didn't define any tests\.\n?$/);
     return match ? "value:" + match[1] : "unknown:stdout";

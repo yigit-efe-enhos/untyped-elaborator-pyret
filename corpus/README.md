@@ -1,7 +1,7 @@
 [Observed results](observed.md) $\cdot$ [Source and expectations](cases.cjs) $\cdot$ [Replay](#replay)
 
-These 13 examples show differences in values, errors or program acceptance at
-[0d18e046](https://github.com/jpolitz/pyret-lang/commit/0d18e04642e50d7737d8f3c677666822152951f1).
+These 20 examples show differences in values, errors or program acceptance at
+[f40365fb](https://github.com/jpolitz/pyret-lang/commit/f40365fb8424c2fa74d502689b2375a280637776).
 A difference in the stage that reports the same rejection is excluded.
 
 ## What each column runs
@@ -140,13 +140,39 @@ a discrepancy awaiting confirmation. **Bug in …** identifies a confirmed issue
   ```
 
   The three Static-side paths agree on the tag `div-by-zero`. Static Pyret
-  [passes the message](https://github.com/jpolitz/pyret-lang/blob/0d18e04642e50d7737d8f3c677666822152951f1/lang/src/js/static/static-runtime.js#L3626-L3627)
+  [passes the message](https://github.com/jpolitz/pyret-lang/blob/f40365fb8424c2fa74d502689b2375a280637776/lang/src/js/static/static-runtime.js#L3621-L3622)
   `"/: division by zero, 1 0"`, giving 26. Typed Lean and Untyped elaborated
-  [use the tag as the payload](https://github.com/jpolitz/pyret-lang/blob/0d18e04642e50d7737d8f3c677666822152951f1/lang/formal/StaticPyret/Eval.lean#L929-L934)
+  [use the tag as the payload](https://github.com/jpolitz/pyret-lang/blob/f40365fb8424c2fa74d502689b2375a280637776/lang/formal/StaticPyret/Eval.lean#L942-L947)
   `"div-by-zero"`, giving 13. Ordinary JS cannot resolve `builtin-prims`,
   so it never runs the handler. [Source and expectations](cases.cjs#L40-L44).
 
   **Potential bug.**
+
+### Objects
+
+- **object-plus** defines a method named `_plus`. Ordinary Pyret calls it for
+  `p + 2`. Static Pyret requires numeric operands and rejects the object.
+  The untyped numeric primitive gets stuck. **Expected behaviour.**
+- **new-row** uses an object with both a `new-row` constructor field and a
+  `row` method. Ordinary Pyret calls the constructor and gets 101.
+  [Static Pyret rewrites the syntax](https://github.com/jpolitz/pyret-lang/blob/f40365fb8424c2fa74d502689b2375a280637776/lang/src/ts-compiler/src/static/infer-expr.ts#L4781-L4793)
+  to a call of `row`, yielding 42. This also affects plain objects.
+  **Open question** about the intended reach of this rule.
+- **bang-data** stores a reference in an immutable field. Bang returns 7.
+  **bang-nested** puts that same reference inside a mutable field. Reading
+  the outer cell returns the identical inner reference. These are controls
+  for reading exactly one cell.
+- **bang-plain** and **bang-wide** differ only by a parameter annotation on
+  a skipped helper. The first gives false on all three Static paths.
+  The annotation widens the field to `Any`. [Bang requires a reference](https://github.com/jpolitz/pyret-lang/blob/f40365fb8424c2fa74d502689b2375a280637776/lang/src/ts-compiler/src/static/infer-expr.ts#L1556-L1581),
+  so the second fails during type checking. Ordinary phase0 reports
+  `NYI(desugar-member): s-mutable-field` before execution.
+- **bang-caught** stores an exception payload in an object field and uses
+  bang to read it. The [payload has type Any](https://github.com/jpolitz/pyret-lang/blob/f40365fb8424c2fa74d502689b2375a280637776/lang/src/ts-compiler/src/static/infer-expr.ts#L6310),
+  so this also fails during type checking. Ordinary phase0 cannot resolve
+  the import. The untyped path can read the cell and returns false in both
+  rejected examples. **Expected behaviour.** At the earlier 884dce1 pin
+  both typed backends ran those two examples and returned true.
 
 ## Replay
 
@@ -157,7 +183,7 @@ from the repository root.
 bash corpus/replay.sh
 ```
 
-A fresh checkout fetches [Pyret at `0d18e04`](https://github.com/jpolitz/pyret-lang/tree/0d18e04642e50d7737d8f3c677666822152951f1/lang)
+A fresh checkout fetches [Pyret at `f40365f`](https://github.com/jpolitz/pyret-lang/tree/f40365fb8424c2fa74d502689b2375a280637776/lang)
 and installs its dependencies. Reuse only a complete build at that revision.
 The script builds the unpatched typed compiler separately so the untyped
 elaborator’s parser keeps its tuple receiver patch.

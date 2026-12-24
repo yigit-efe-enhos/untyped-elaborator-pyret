@@ -1,4 +1,4 @@
-# Observed outcomes at `0d18e04`
+# Observed outcomes at `f40365f`
 
 Run with `bash corpus/replay.sh` on the [pinned build](README.md#replay).
 
@@ -21,12 +21,19 @@ Ordinary JS always uses the default imports. The two Lean columns share Core.
 | [collision](README.md#unicode-and-square-roots) | global | value:false | value:false | value:true | value:true | Bug in Lean Core |
 | [sqrt](README.md#unicode-and-square-roots) | global | runtime:overflow | runtime:domain-error | value:~0 | value:~0 | Bug in Lean Core |
 | [caught-payload](README.md#caught-errors) | global | resolve:missing-builtin-prims | value:26 | value:13 | value:13 | Potential bug |
+| [object-plus](README.md#objects) | global | value:3 | type:type-error | type:type-error | runtime:stuck | Expected behaviour |
+| [new-row](README.md#objects) | global | value:101 | value:42 | value:42 | value:42 | Open question |
+| [bang-data](README.md#objects) | global | compile:mutable-field-nyi | value:7 | value:7 | value:7 | Control |
+| [bang-nested](README.md#objects) | global | compile:mutable-field-nyi | value:true | value:true | value:true | Control |
+| [bang-plain](README.md#objects) | global | compile:mutable-field-nyi | value:false | value:false | value:false | Control |
+| [bang-wide](README.md#objects) | global | compile:mutable-field-nyi | type:type-error | type:type-error | value:false | Expected behaviour |
+| [bang-caught](README.md#objects) | global | resolve:missing-builtin-prims | type:type-error | type:type-error | value:false | Expected behaviour |
 
 ## Reading the results
 
 `resolve:missing-builtin-prims` means Ordinary JS rejected the internal
-module import before running the program. Only the other three paths
-produced payload lengths.
+module import before running the program. In bang-caught the typed compiler also rejects the source.
+`compile:mutable-field-nyi` records phase0’s missing mutable-field desugaring.
 
 The [assessments](README.md#cases) describe how we interpret the differences.
 The replay checks the four recorded outcomes only.

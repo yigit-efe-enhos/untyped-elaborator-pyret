@@ -4,6 +4,8 @@ This untyped elaborator written in Lean translates a subset of Static Pyret expr
 Core and runs them with Static Pyret’s evaluator. It lets you inspect the generated
 Core expression and its result without running type inference or `checkDAG`.
 
+[Review objects and methods offline](docs/goal6-review.md) with an existing build.
+
 ## Build and run
 
 Use Bash, Git, tar, Make, Node.js with npm, and Elan with Lean and Lake on your
@@ -23,7 +25,7 @@ printf '%s\n' 'roughly-equal(1, 1.0000001)' | node src/run.cjs --no-prelude
 Expect exact 7/1, false and true respectively. Each run prints a Core main
 followed by a value and store. A failed run exits nonzero.
 
-Setup fetches [pyret-lang at 0d18e046](https://github.com/jpolitz/pyret-lang/tree/0d18e04642e50d7737d8f3c677666822152951f1)
+Setup fetches [pyret-lang at f40365fb](https://github.com/jpolitz/pyret-lang/tree/f40365fb8424c2fa74d502689b2375a280637776)
 into `pyret-lang/`. The build exports its `lang` tree into `.build/reference/`,
 installs locked npm dependencies and builds the parsers and Lean modules.
 Allow network access for GitHub, npm and any Elan toolchain download.
@@ -58,7 +60,7 @@ lake env lean src/Reference.lean
   binding named `nothing` is allowed here. Global mode requires `shadow`.
   Headerless input requires `--no-prelude` to select the global builtin subset.
   An explicit header takes precedence. The sole supported include is
-  `include builtin-prims` for exception handling. Other contexts, imports and exports are unsupported.
+  `include builtin-prims` for exception handling and field tests. Other contexts, imports and exports are unsupported.
 - [The runner](src/run.cjs) parses stdin and checks well-formedness before
   encoding a small syntax tree. The [local patch](scripts/tuple-receiver.patch)
   makes that check visit tuple receivers, including in skipped branches.
@@ -149,9 +151,8 @@ end, lam(tag, payload): raw-array-get(a, 0) end)
   array. Constructor aliases support bracket syntax and the `make` and
   `make0` through `make5` fields of `raw-array`. In `_.make2(_, 8)`, the first
   argument supplies the constructor and the second supplies the first element.
-  General objects remain unsupported.
 - Global mode also provides `raise`, `ref-get` and `ref-set`. A variable read
-  does not expose a reference. This fragment has no public reference allocator.
+  does not expose a reference. A mutable object field exposes its cell through dot projection.
 - In either context, `include builtin-prims` enables direct calls to
   `prim-try-catch(thunk, handler)`. Both arguments evaluate once in order before
   the protected thunk call. A handler receives the error tag and payload and sees
@@ -159,8 +160,41 @@ end, lam(tag, payload): raw-array-get(a, 0) end)
   Static Pyret’s JavaScript backend can supply a longer message. The
   [caught-payload example](corpus/README.md#caught-errors) measures the difference.
 
-Annotations, type parameters, checks and general module loading remain outside
-this subset.
+## Objects and methods
+
+```pyret
+o = {x: 1, method readX(self): self.x end}
+saved = o.readX
+fun update(v): v.{x: 2} end
+(saved() * 10) + update(o).readX()
+```
+
+The result is 12. Projecting a method binds its receiver. Extending a record
+creates a fresh record and preserves unmodified methods for later binding.
+A saved function keeps its original receiver. Ordinary function fields also
+keep their lexical environment. Constructor syntax uses the same field
+lookup. Static Pyret treats `[r.new-row: a]` specially as `r.row(a)`, even
+on an ordinary object. Infix arithmetic and ordering remain numeric.
+A method named `_plus` is callable explicitly.
+
+- `o = {ref x: 1}` allocates a cell. `o.x` returns that cell. An extension
+  that keeps the field shares the cell. `o!{x: 2}` returns the original object.
+  Updates evaluate the receiver and all right sides once, in order, before
+  writing. If a right side raises, its own effects remain visible.
+- `o!x` projects once and reads exactly one cell. Static Pyret requires a
+  field of reference type. A field widened to `Any` fails type checking.
+  The untyped path emits a dereference even on rejected programs. If the
+  field contains a number, evaluation gets stuck. See the [bang cases](corpus/README.md#objects).
+- Receiver sections include `_.x`, `_.m(_)`, `_!x`, `_.{x: 2}` and `_!{x: 2}`.
+  With `include builtin-prims`, direct calls to `has-field(o, "x")` test membership.
+- The bridge erases simple signatures, type parameters and explicit type
+  applications on supported expressions. Specializing a polymorphic method
+  or function field therefore preserves object identity and leaves a method
+  available for binding on projection. Names, Any, tuples, type applications,
+  arrows and record fields are accepted as simple signatures. The bridge
+  can erase a record's row tail without interpreting it. This provides no
+  general row or key semantics. Checks, custom equality hooks, row indexing
+  and general module loading remain outside this subset.
 
 ## Structural comparisons
 
@@ -193,7 +227,7 @@ node tests/regression.cjs
 node tests/regression.cjs --provisional
 ```
 
-The suite passed 307 default checks and 11 provisional observations.
+The suite passed 345 default checks and 11 provisional observations.
 The summaries count expected evaluator errors under `failures`. A passing suite
 exits zero. The provisional group records current builtin names and aliases,
 no-match errors, tuple bounds and equality behavior. These finite checks do

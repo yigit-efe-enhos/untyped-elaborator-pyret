@@ -42,4 +42,25 @@ module.exports = [
   0
 end, lam(t,p): string-length(to-repr(p)) end)`,
     ["resolve:missing-builtin-prims", "value:26", "value:13", "value:13"], "include builtin-prims\n"),
+
+  example("object-plus", "p + 2", ["value:3", type, type, "runtime:stuck"],
+    "p = {x: 1, method _plus(self, y): self.x + y end}\n"),
+  example("new-row", "[r.new-row: 1]", ["value:101", "value:42", "value:42", "value:42"],
+    "r = {new-row: {make1: lam(x): 101 end}, method row(self, x): 42 end}\n"),
+
+  example("bang-data", "o!x",
+    ["compile:mutable-field-nyi", "value:7", "value:7", "value:7"],
+    "inner = {ref y: 7}\no = {x: inner.y}\n"),
+  example("bang-nested", "o!x <=> inner.y",
+    ["compile:mutable-field-nyi", "value:true", "value:true", "value:true"],
+    "inner = {ref y: 7}\no = {ref x: inner.y}\n"),
+  example("bang-plain", "is-ref((if true: o else: keep(o) end)!x)",
+    ["compile:mutable-field-nyi", "value:false", "value:false", "value:false"],
+    "o = {ref x: 1}\nfun keep(v): v end\n"),
+  example("bang-wide", "is-ref((if true: o else: keep(o) end)!x)",
+    ["compile:mutable-field-nyi", type, type, "value:false"],
+    "o = {ref x: 1}\nfun keep(v :: {x :: Any}): v end\n"),
+  example("bang-caught", "prim-try-catch(lam(): raise(o.x) end, lam(t,p): is-ref({x: p}!x) end)",
+    ["resolve:missing-builtin-prims", type, type, "value:false"],
+    "include builtin-prims\no = {ref x: 1}\n"),
 ];

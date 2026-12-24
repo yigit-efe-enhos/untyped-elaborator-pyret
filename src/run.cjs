@@ -18,6 +18,18 @@ function number(n) {
   return { bits: String(bytes.readBigUInt64BE()) };
 }
 
+// Erase simple signatures and explicit type applications. Keep the value expression.
+function simpleAnn(a) {
+  switch (a.$name) {
+    case "a-blank": case "a-any": case "a-name": case "a-type-var": return true;
+    case "a-tuple": return a.fields.every(simpleAnn);
+    case "a-app": return simpleAnn(a.ann) && a.args.every(simpleAnn);
+    case "a-arrow": return a.args.every(simpleAnn) && simpleAnn(a.ret);
+    case "a-record": return a.fields.every(f => f.$name === "a-field" && simpleAnn(f.ann));
+    default: return false;
+  }
+}
+
 function encode(n) {
   const node = { tag: n.$name, loc: n.l.format(true) };
   switch (node.tag) {
@@ -30,7 +42,7 @@ function encode(n) {
     case "s-tuple-bind":
       return { ...node, fields: n.fields.map(encode), alias: n.asName && encode(n.asName) };
     case "s-bind":
-      if (n.ann.$name !== "a-blank") return { ...node, tag: "annotated binding" };
+      if (!simpleAnn(n.ann)) return { ...node, tag: "annotated binding" };
       return { ...node, name: n.id.$name === "s-underscore" ? null : n.id.toname(), shadows: n.shadows };
     case "s-var": case "s-var-bind":
     case "s-rec": case "s-letrec-bind":
@@ -38,8 +50,10 @@ function encode(n) {
       return { ...node, binder: encode(n.name ?? n.b), value: encode(n.value) };
     case "s-let-expr": case "s-letrec":
       return { ...node, binds: n.binds.map(encode), body: encode(n.body) };
-    case "s-lam": case "s-fun":
-      if (n.params.length || n.ann.$name !== "a-blank" || n._check) return { ...node, tag: "annotated or checked function" };
+    case "s-instantiate":
+      return n.params.every(simpleAnn) ? encode(n.expr) : node;
+    case "s-lam": case "s-fun": case "s-method": case "s-method-field":
+      if (!simpleAnn(n.ann) || n._check) return { ...node, tag: "annotated or checked function" };
       return { ...node, name: n.name, args: n.args.map(encode), body: encode(n.body) };
     case "s-id": return { ...node, name: n.id.toname() };
     case "s-assign": return { ...node, name: n.id.toname(), value: encode(n.value) };
@@ -47,7 +61,14 @@ function encode(n) {
     case "s-construct":
       if (n.modifier.$name !== "s-construct-normal") return { ...node, tag: n.modifier.$name };
       return { ...node, ctor: encode(n.constructorVal), values: n.values.map(encode) };
-    case "s-dot": return { ...node, obj: encode(n.obj), field: n.field };
+    case "s-obj": return { ...node, fields: n.fields.map(encode) };
+    case "s-extend": case "s-update":
+      return { ...node, base: encode(n.supe), fields: n.fields.map(encode) };
+    case "s-mutable-field":
+      if (!simpleAnn(n.ann)) return { ...node, tag: "annotated mutable field" };
+      // fall through
+    case "s-data-field": return { ...node, name: n.name, value: encode(n.value) };
+    case "s-get-bang": case "s-dot": return { ...node, obj: encode(n.obj), field: n.field };
     case "s-app": return { ...node, callee: encode(n._fun), args: n.args.map(encode) };
     case "s-op": return { ...node, op: n.op, left: encode(n.left), right: encode(n.right) };
     case "s-paren": return { ...node, expr: encode(n.expr) };

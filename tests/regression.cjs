@@ -317,7 +317,60 @@ function effects() {
   fails(inc + 'prim-try-catch(lam(): raise("body") end, lam(t,p): 1 / 0 end)');
 }
 
+function objects() {
+  const obj = "o = {x: 1, method readX(self): self.x end}\n";
+  accepts(obj + "o.{x: 2}.readX()", exact(2));
+  accepts(obj + "fun update(v): v.{x: 2} end\nupdate(o).readX()", exact(2));
+  accepts(obj + "fun keep(v): v end\nkeep(o).{x: 2}.readX()", exact(2));
+  accepts(obj + "f = o.readX\no.{x: 2, saved: f}.saved()", exact(1));
+  accepts(obj + "p = o.{method readX(self): self.x + 3 end}\np.readX()", exact(4));
+  accepts(obj + "f = _.{x: 5}\nf(o).readX()", exact(5));
+  accepts(obj + "o <=> o.{x: 1}", bool(false));
+  accepts("use static empty-context\n{x: 8}.x", exact(8));
+  fails("{x: 8}!x", "stuck");
+  accepts("{x: 3, y: 4} == {y: 4, x: 3}", bool(true));
+  accepts("f = (_.add)(_, 5)\nf({x: 2, method add(s,a,b): (s.x * a) + b end}, 3)", exact(11));
+  accepts("a = 9\no = {x: 2, method f(s,b): lam(c): a - (s.x + b + c) end end}\no.f(3)(1)", exact(3));
+  accepts("o = {method me(s): s end}\no.me() <=> o", bool(true));
+  accepts("o = {x: 7, f: method(s): s.x end}\no.f()", exact(7));
+  accepts("o = {method make2(s,a,b): a - b end}\n[o: 7, 3]", exact(4));
+  accepts('include builtin-prims\nhas-field({x: 1}, "x")', bool(true));
+  accepts('include builtin-prims\nhas-field({}, "x")', bool(false));
+
+  accepts(obj + "fun keep(v :: {x :: Number, readX :: ( -> Number)}): v end\nkeep(o).{x: 2}.readX()", exact(2));
+  accepts("r = {x: 7, method row(self, a): a + self.x end}\n[r.new-row: 4]", exact(11));
+  // A monomorphic view preserves object identity and unbound methods.
+  const identity = "o = { id: lam<A>(x :: A) -> A: x end }\n";
+  accepts(identity + "fun keep(v): v end\nidentical(o, keep(o))", bool(true));
+  accepts(identity + "fun keep(v :: { id :: (Number -> Number) }): v end\nidentical(o, keep(o))", bool(true));
+  const poly = "o = {x: 1, method tag<A>(s, y :: A) -> {Number; A}: {s.x; y} end}\n" +
+    "fun keep(v :: {x :: Number, tag :: (String -> {Number; String})}): v end\n";
+  accepts(poly + "identical(o, keep(o))", bool(true));
+  accepts(poly + 'keep(o).{x: 2}.tag("hi").{0}', exact(2));
+  accepts(poly + 'f = o.tag<String>\nf("hi").{0}', exact(1));
+  const field = "o = {x: 1, id: lam<A>(a :: A) -> A: a end, method read(s): s.x end}\n" +
+    "p :: {x :: Number, id :: (Number -> Number), read :: ( -> Number)} = o\n";
+  accepts(field + "o <=> p", bool(true));
+  accepts(field + "p.{x: 2}.read()", exact(2));
+  accepts(field + "p.id(9)", exact(9));
+
+  const cell = "o = {ref x: 1}\n";
+  initialized(cell + "p = {ref y: o.x}\np!y <=> o.x", bool(true), 2);
+  initialized(cell + "fun probe(p :: Ref<Number>): is-ref({a: p}!a) end\nprobe(o.x)", bool(false), 1);
+  initialized(cell + "p = o.{z: 2}\np!{x: 7}\no!x", exact(7), 1);
+  initialized(cell + "ref-set(o.x, 3)\nref-get(o.x)", exact(3), 1);
+  initialized(cell + "o!{x: 5} <=> o", bool(true), 1);
+  initialized(cell + "read = _!x\nwrite = _!{x: 4}\nread(write(o))", exact(4), 1);
+  initialized(cell + "p = {a: o.x}\np!a", exact(1), 1);
+  initialized("o = {ref x: 1, ref y: 2}\no!{x: o!y, y: o!x}\n(o!x * 10) + o!y", exact(21), 2);
+  initialized("include builtin-prims\no = {ref x: 1, ref y: 2}\n" +
+    "prim-try-catch(lam(): o!{x: 9, y: 1 / 0}!x end, lam(t,p): o!x end)", exact(1), 2);
+  fails("{x: 1 / 0, y: raise(2)}.y");
+  fails("{x: raise(2)}.{y: 1 / 0}.y", "userRaise");
+}
+
 function regression() {
+  objects();
   effects();
   initializerScope();
   recursiveScope();

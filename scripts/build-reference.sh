@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-pin=0d18e04642e50d7737d8f3c677666822152951f1
+pin=f40365fb8424c2fa74d502689b2375a280637776
 [[ $(git -C pyret-lang rev-parse HEAD) == "$pin" ]] || { echo "Wrong checkout revision" >&2; exit 1; }
 mkdir -p .build
 mkdir .build/reference

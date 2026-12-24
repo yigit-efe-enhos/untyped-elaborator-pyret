@@ -23,6 +23,11 @@ inductive Pattern where
 private def Pattern.root : Pattern → Binder
   | .bind b _ => b
 
+structure Member (α : Type) where
+  name : String
+  value : α
+  isMutable : Bool
+
 /-
 Representation of Pyret source syntax in Lean based on the parser's AST (ast.ts)
 Preserves source constructs where possible and defers Core-specific decisions (e.g. + → numAdd) to translation
@@ -46,7 +51,11 @@ inductive Surface where
   | assign (loc name : String) (value : Surface)
   | array (values : List Surface)
   | construct (ctor : Surface) (values : List Surface)
-  | maker (loc : String) (obj : Surface) (field : String)
+  | object (fields : List (Member Surface))
+  | method (receiver : Pattern) (args : List Pattern) (body : Surface)
+  | field (obj : Surface) (key : String) (bang : Bool)
+  | extend (base : Surface) (fields : List (Member Surface))
+  | update (base : Surface) (fields : List (Member Surface))
   | recursive (binder : Binder) (value : Surface)
   | letrecExpr (loc : String) (defs : List Surface) (body : Surface)
   | lambda (args : List Pattern) (body : Surface)
@@ -135,11 +144,27 @@ private partial def decodeNode (j : Json) (asCallee := false) : Result Surface :
   | "s-assign" => return .assign loc (← j.getObjValAs? String "name") (← child "value")
   | "s-array" => return .array (← children "values")
   | "s-construct" => return .construct (← child "ctor") (← children "values")
-  | "s-dot" =>
+  | "s-method" | "s-method-field" =>
+    let receiver :: args ← (← j.getObjValAs? (List Json) "args").mapM decodePattern
+      | throw s!"{loc} method needs a receiver"
+    return .method receiver args (← child "body")
+  | "s-obj" | "s-extend" | "s-update" =>
+    let members ← (← j.getObjValAs? (List Json) "fields").mapM fun f => do
+      let kind ← f.getObjValAs? String "tag"
+      if tag == "s-update" && kind != "s-data-field" then throw s!"{loc} expected a value field"
+      let value ← match kind with
+        | "s-method-field" => decodeNode f
+        | "s-data-field" | "s-mutable-field" => decodeNode (← f.getObjVal? "value")
+        | _ => throw s!"{loc} unsupported {kind}"
+      return Member.mk (← f.getObjValAs? String "name") value (kind == "s-mutable-field")
+    if tag == "s-obj" then return .object members
+    return sectionExpr loc [← child "base"] fun parts =>
+      if tag == "s-update" then .update parts.head! members else .extend parts.head! members
+  | "s-dot" | "s-get-bang" =>
     let obj ← child "obj"
     let key ← j.getObjValAs? String "field"
-    if asCallee then return .maker loc obj key
-    return sectionExpr loc [obj] fun parts => .maker loc parts.head! key
+    if asCallee && tag == "s-dot" then return .field obj key false
+    return sectionExpr loc [obj] fun parts => .field parts.head! key (tag == "s-get-bang")
   | "s-rec" | "s-letrec-bind" => return .recursive (← decodeBinder (← field "binder")) (← child "value")
   | "s-letrec" => return .letrecExpr loc (← children "binds") (← child "body")
   | "s-let-expr" => return .block loc ((← children "binds") ++ [← child "body"])
@@ -152,9 +177,9 @@ private partial def decodeNode (j : Json) (asCallee := false) : Result Surface :
   | "s-app" =>
     let fn ← decodeNode (← field "callee") true
     let args ← children "args"
-    if let .maker atLoc obj key := ungroup fn then
+    if let .field obj key false := ungroup fn then
       return sectionExpr loc (obj :: args) fun parts =>
-        .app loc (.maker atLoc parts.head! key) parts.tail
+        .app loc (.field parts.head! key false) parts.tail
     return sectionExpr loc (fn :: args) fun parts => .app loc parts.head! parts.tail
   | "s-op" =>
     let op ← j.getObjValAs? String "op"
@@ -507,6 +532,16 @@ private def initializeCells (values : List Expr) (body : Expr) : Expr :=
   let writes := values.zipIdx.foldr (fun (v, i) tail => .seq (.setRef (.bvar i) v) tail) body
   values.foldr (fun _ tail => .let_ (.ref .top) (.allocUninit .top) tail) writes
 
+private def updateRecord (base : Expr) (fields : List (String × Expr)) : Expr :=
+  if fields.isEmpty then base else
+    -- Application evaluates the receiver and all RHSs before the first write.
+    -- Slot 0 holds the receiver; slot i+1 holds the value for field i.
+    let (names, values) := fields.unzip
+    let receiver := Expr.bvar 0
+    let writes := names.zipIdx.foldr (fun (name, i) rest =>
+      .seq (.setRef (.getField receiver name) (.bvar (i + 1))) rest) receiver
+    .app (.lam (List.replicate (fields.length + 1) .top) writes) (base :: values)
+
 /-
 Surface × lexical environment → Core expression w/out type inference
 
@@ -534,6 +569,10 @@ partial def translate (ctx : Scope) : Surface → Result Expr
     throw s!"{loc} unsupported name {id}"
   | .lambda args body => do
     return .lam (List.replicate args.length .top) (← withPatterns ctx args (translate · body))
+  | .method receiver args body => do
+    -- Projection supplies self outside the lambda that takes the ordinary arguments.
+    let body ← withPatterns ctx (args ++ [receiver]) (translate · body)
+    return .methVal .top (.lam (List.replicate args.length .top) body)
   | .letrecExpr loc binds body => do
     let (defs, rest) := recGroup binds
     unless rest.isEmpty do throw s!"{loc} invalid letrec binding"
@@ -545,23 +584,31 @@ partial def translate (ctx : Scope) : Surface → Result Expr
     return .setRef (.bvar i) (← translate ctx rhs)
   | .array vs => return .rawArrayLit .top (← vs.mapM (translate ctx))
   | .construct ctor vs => do
-    if let .name _ "raw-array" := ctor then
+    if let .field obj "new-row" false := ungroup ctor then
+      return .app (.getField (← translate ctx obj) "row") (← vs.mapM (translate ctx))
+    if let .name _ "raw-array" := ungroup ctor then
       if ctx.context.globals && (ctx.resolve "raw-array").isNone then
         return ← translate ctx (.array vs)
     let target ← translate ctx ctor
     let elems ← vs.mapM (translate ctx)
     if vs.length ≤ 5 then return .app (.getField target s!"make{vs.length}") elems
     return .app (.getField target "make") [.rawArrayLit .top elems]
-  | .maker loc obj field => do
-    unless arrayMakers.any (·.1 == field) do throw s!"{loc} unsupported s-dot"
-    return .getField (← translate ctx obj) field
+  | .object fields => return .record none (← translateMembers ctx fields)
+  | .field obj key bang => do
+    let value := Expr.getField (← translate ctx obj) key
+    return if bang then .deref value else value
+  | .extend base fields => do
+    return .recExtend (← translate ctx base) (← translateMembers ctx fields)
+  | .update base fields => do
+    return updateRecord (← translate ctx base) (← translateMembers ctx fields)
   | .app loc (.group e) args => translate ctx (.app loc e args)
   | .app loc (.name _ name) args => do
     if (ctx.resolve name).isSome || name == "nothing" then
       return .app (← translate ctx (.name loc name)) (← args.mapM (translate ctx))
-    if ctx.context.builtinPrims && name == "prim-try-catch" then
+    if ctx.context.builtinPrims && (name == "prim-try-catch" || name == "has-field") then
       unless args.length == 2 do throw s!"{loc} wrong arity for {name}"
-      if args.any (· matches .holeArg _) then throw s!"{loc} prim-try-catch requires a direct call"
+      if args.any (· matches .holeArg _) then throw s!"{loc} {name} requires a direct call"
+      if name == "has-field" then return .primApp .hasField (← args.mapM (translate ctx))
       let fn := Expr.lam [.top, .top] (.tryCatch (.app (.bvar 0) []) (.bvar 1))
       return .app fn (← args.mapM (translate ctx))
     unless ctx.context.globals do throw s!"{loc} unsupported call {name} in empty-context"
@@ -596,6 +643,12 @@ partial def translate (ctx : Scope) : Surface → Result Expr
       | none => pure (.raise (.lit (.str (kind ++ ": no matching branch"))))
     return pairs.foldr (fun (t, b) rest => .if_ t b rest) otherwise
   | .unsupported loc tag => throw s!"{loc} unsupported {tag}"
+
+private partial def translateMembers (ctx : Scope) (fields : List (Member Surface)) :
+    Result (List (String × Expr)) :=
+  fields.mapM fun field => do
+    let value ← translate ctx field.value
+    return (field.name, if field.isMutable then .allocRef .top value else value)
 
 /-
 Lexical environment × recursive bindings × group kind × continuation → Core expression
