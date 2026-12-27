@@ -1,6 +1,6 @@
 [Observed results](observed.md) $\cdot$ [Source and expectations](cases.cjs) $\cdot$ [Replay](#replay)
 
-These 20 examples show differences in values, errors or program acceptance at
+These 22 examples show differences in values, errors or program acceptance at
 [f40365fb](https://github.com/jpolitz/pyret-lang/commit/f40365fb8424c2fa74d502689b2375a280637776).
 A difference in the stage that reports the same rejection is excluded.
 
@@ -25,13 +25,15 @@ All cases use the global context on the three Static-side paths (no header,
 
 **Expected behaviour** marks intentional differences. **Potential bug** marks
 a discrepancy awaiting confirmation. **Bug in …** identifies a confirmed issue.
+The [agreement report](#check-agreement-separately) compares observed results
+independently of these assessments.
 
 ### Branches
 
 - **if-types** uses `if true: 42 else: "no" end`.
   Ordinary JS and Untyped elaborated return 42.
   Static Pyret requires compatible branch types and rejects the program.
-  
+
   **Expected behaviour.**
 
 - **dead-arity** replaces `"no"` with `not(true, false)`. Ordinary JS returns 42 without calling `not`.
@@ -84,31 +86,46 @@ a discrepancy awaiting confirmation. **Bug in …** identifies a confirmed issue
 
 - **relative-direct** calls `within-rel(2)({1; 0}, {10; 1})`.
   Static Pyret and Untyped elaborated stop at the first mismatch and return `false`.
-  Typed Lean’s specialized comparison visits both pairs and raises division
-  by zero on the second. Ordinary JS raises the same error because it
+  Typed Lean visits both pairs and raises division
+  by zero on the second. Pyret raises the same error because it
   starts with the last tuple element.
 
   **Potential bug.**
 
 - **relative-stored** binds `cmp = within-rel(2)` and calls `cmp({1; 0}, {10; 1})`.
-  Static Pyret, Typed Lean and Untyped elaborated return `false`. Ordinary JS still
-  raises division by zero. Storing the comparator shows how the specialized
-  comparison changes evaluation order in typed Lean.
+  Static Pyret, Typed Lean and Untyped elaborated return `false`. Pyret still
+  raises division by zero.
 
-  **Potential bug.**
+  **Potential bug. (Extending from above) **
 
 - **mixed-direct** calls `within-abs(1)({lam(): 1 end; 0}, {9; 0})`.
-  Ordinary JS and the specialized paths in Static Pyret and Typed Lean return `false`.
-  Untyped elaborated follows the general comparison step, which substitutes 0
-  and 1 for a function paired with a non-function child. With tolerance 1,
+  Pyret, Static Pyret and Typed Lean return `false`. Untyped elaborated follows the general comparison step (i.e. substitutes 0
+  and 1 for a function paired with a non-function child). With tolerance 1
   the comparison returns `true`.
 
   **Potential bug.**
 
 - **mixed-stored** binds `cmp = within-abs(1)` and calls `cmp({lam(): 1 end; 0}, {9; 0})`.
-  Ordinary JS returns `false`. Static Pyret and Typed Lean now use the general
-  comparison step and return `true`, as does Untyped elaborated. Whether the
-  substitution is appropriate remains open.
+  Pyret returns `false`. Static Pyret and Typed Lean now use the general
+  comparison step and return `true` as does Untyped elaborated.
+
+  **Potential bug.**
+
+- **mixed-inferred** and **mixed-annotated** isolate the effect of annotations. Start with these two lines and then add ` :: {Any; Number}` to `b`.
+
+  ```pyret
+  b = {9; 0}
+  within-abs(1)({lam(): 1 end; 0}, b)
+  ```
+  Both programs pass the Core checker. Both typed paths return false first
+  and true after annotation. Pyret returns false twice. Untyped
+  elaboration (after erasing the annotation) returns true twice. No deterministic
+  translation of their common erasure can match both typed results.
+
+  At this pin, [specialization](https://github.com/jpolitz/pyret-lang/blob/f40365fb8424c2fa74d502689b2375a280637776/lang/src/ts-compiler/src/static/infer-zonk.ts#L1906-L1937)
+  depends on inferred types. The general driver's
+  [child comparison](https://github.com/jpolitz/pyret-lang/blob/f40365fb8424c2fa74d502689b2375a280637776/lang/formal/StaticPyret/Semantics.lean#L985-L996)
+  substitutes 0 and 1 which fall within the tolerance.
 
   **Potential bug.**
 
@@ -123,7 +140,7 @@ a discrepancy awaiting confirmation. **Bug in …** identifies a confirmed issue
   **Bug in Lean Core.**
 
 - **sqrt** evaluates `num-sqrt(2 / num-expt(10, 620))`. Both JS paths report rough-number overflow. Static Pyret classifies it as a domain error. Both Lean paths return rough zero (`~0`).
-  
+
   **Bug in Lean Core.**
 
 ### Caught errors
@@ -143,36 +160,80 @@ a discrepancy awaiting confirmation. **Bug in …** identifies a confirmed issue
   [passes the message](https://github.com/jpolitz/pyret-lang/blob/f40365fb8424c2fa74d502689b2375a280637776/lang/src/js/static/static-runtime.js#L3621-L3622)
   `"/: division by zero, 1 0"`, giving 26. Typed Lean and Untyped elaborated
   [use the tag as the payload](https://github.com/jpolitz/pyret-lang/blob/f40365fb8424c2fa74d502689b2375a280637776/lang/formal/StaticPyret/Eval.lean#L942-L947)
-  `"div-by-zero"`, giving 13. Ordinary JS cannot resolve `builtin-prims`,
-  so it never runs the handler. [Source and expectations](cases.cjs#L40-L44).
+  `"div-by-zero"`, giving 13. Pyret cannot resolve `builtin-prims`,
+  so it never runs the handler. [Source and expectations](cases.cjs#L47-L51).
 
-  **Potential bug.**
+  **Error message missmatch.**
 
 ### Objects
 
 - **object-plus** defines a method named `_plus`. Ordinary Pyret calls it for
   `p + 2`. Static Pyret requires numeric operands and rejects the object.
-  The untyped numeric primitive gets stuck. **Expected behaviour.**
+  The untyped numeric primitive gets stuck.
+
+  **Expected behaviour.**
+
 - **new-row** uses an object with both a `new-row` constructor field and a
   `row` method. Ordinary Pyret calls the constructor and gets 101.
   [Static Pyret rewrites the syntax](https://github.com/jpolitz/pyret-lang/blob/f40365fb8424c2fa74d502689b2375a280637776/lang/src/ts-compiler/src/static/infer-expr.ts#L4781-L4793)
   to a call of `row`, yielding 42. This also affects plain objects.
-  **Open question** about the intended reach of this rule.
-- **bang-data** stores a reference in an immutable field. Bang returns 7.
-  **bang-nested** puts that same reference inside a mutable field. Reading
-  the outer cell returns the identical inner reference. These are controls
-  for reading exactly one cell.
-- **bang-plain** and **bang-wide** differ only by a parameter annotation on
-  a skipped helper. The first gives false on all three Static paths.
-  The annotation widens the field to `Any`. [Bang requires a reference](https://github.com/jpolitz/pyret-lang/blob/f40365fb8424c2fa74d502689b2375a280637776/lang/src/ts-compiler/src/static/infer-expr.ts#L1556-L1581),
-  so the second fails during type checking. Ordinary phase0 reports
-  `NYI(desugar-member): s-mutable-field` before execution.
-- **bang-caught** stores an exception payload in an object field and uses
-  bang to read it. The [payload has type Any](https://github.com/jpolitz/pyret-lang/blob/f40365fb8424c2fa74d502689b2375a280637776/lang/src/ts-compiler/src/static/infer-expr.ts#L6310),
-  so this also fails during type checking. Ordinary phase0 cannot resolve
-  the import. The untyped path can read the cell and returns false in both
-  rejected examples. **Expected behaviour.** At the earlier 884dce1 pin
-  both typed backends ran those two examples and returned true.
+  Whether the rewrite should apply to plain objects remains unclear.
+
+  **Potential bug.**
+
+- **bang-data** stores a reference in an immutable field.
+
+  ```pyret
+  inner = {ref y: 7}
+  o = {x: inner.y}
+  o!x
+  ```
+
+  Static Pyret, Typed Lean and Untyped elaborated return 7. Pyret fails
+  before execution with `NYI(desugar-member): s-mutable-field`.
+
+  **Potential bug.**
+
+- **bang-nested** changes `o` to `{ref x: inner.y}` and evaluates
+  `o!x <=> inner.y`. Static Pyret, Typed Lean and Untyped elaborated return
+  `true` (bang reads one cell and returns the inner reference). Pyret fails
+  with the same compiler error as above.
+
+  **Potential bug. (Extending from above)**
+
+- **bang-plain** calls bang on a field of an object returned by a conditional.
+
+  ```pyret
+  o = {ref x: 1}
+  fun keep(v): v end
+  is-ref((if true: o else: keep(o) end)!x)
+  ```
+
+  Static Pyret, Typed Lean and Untyped elaborated return `false`. Pyret
+  fails with the same compiler error, so its runtime behaviour is unknown.
+
+  **Potential bug.**
+
+- **bang-wide** replaces `keep(v)` with `keep(v :: {x :: Any})` in the
+  previous example. [Static Pyret requires bang's field to have reference type](https://github.com/jpolitz/pyret-lang/blob/f40365fb8424c2fa74d502689b2375a280637776/lang/src/ts-compiler/src/static/infer-expr.ts#L1556-L1581)
+  and rejects the program. Untyped elaborated still returns `false`.
+  Pyret fails with the same compiler error as above.
+
+  **Expected behaviour.**
+
+- **bang-caught** stores a caught exception payload in an object field
+  and reads it using bang.
+
+  ```pyret
+  include builtin-prims
+  o = {ref x: 1}
+  prim-try-catch(lam(): raise(o.x) end, lam(t,p): is-ref({x: p}!x) end)
+  ```
+
+  Static Pyret rejects the program because [the payload has type Any](https://github.com/jpolitz/pyret-lang/blob/f40365fb8424c2fa74d502689b2375a280637776/lang/src/ts-compiler/src/static/infer-expr.ts#L6310).
+  Untyped elaborated returns `false`. Pyret cannot resolve `builtin-prims`.
+
+  **Expected behaviour.**
 
 ## Replay
 
@@ -197,3 +258,28 @@ returned length. The runner does not compare raw payloads or stores.
 The printed `.build/reference/lang/comparison/run-*` directory contains
 the raw table, ordinary Pyret sources and a JSON file per case with inputs,
 expectations, results and diagnostics. Build logs live one directory above and may contain local paths.
+
+## Check agreement separately
+
+After replay, use its printed run directory in place of `run-XXXXXX`.
+
+```sh
+node corpus/agreement.cjs .build/reference/lang/comparison/run-XXXXXX
+```
+
+Replay checks recorded expectations. This report ignores expectations and
+compares typed Lean with untyped Lean on compiler-accepted, Core-checked
+inputs. It reports Static JS differences separately. Ordinary JS has no
+role in this check. The comparison covers recorded values and error
+categories only. A finite run cannot establish a theorem.
+
+On this pin 6 inputs are excluded and 16 checked. Nine match across all
+three Static paths. Typed Lean differs from the reference on **relative-direct**,
+**mixed-direct** and **mixed-inferred**. Only the last two have both typed
+backends agreeing against the reference. Static JS differs from typed
+Lean on five inputs, including **relative-direct**.
+
+Exit 1 signals a typed Lean versus untyped disagreement. Exit 2 takes
+precedence for incomplete evidence, including missing or different inputs,
+unknown outcomes, timeouts, unavailable Static paths or no checked cases.
+Exit 0 requires a complete report with no Lean disagreement.

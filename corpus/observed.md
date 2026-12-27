@@ -17,15 +17,17 @@ Ordinary JS always uses the default imports. The two Lean columns share Core.
 | [relative-stored](README.md#structural-comparisons) | global | runtime:div-by-zero | value:false | value:false | value:false | Potential bug |
 | [mixed-direct](README.md#structural-comparisons) | global | value:false | value:false | value:false | value:true | Potential bug |
 | [mixed-stored](README.md#structural-comparisons) | global | value:false | value:true | value:true | value:true | Potential bug |
+| [mixed-inferred](README.md#structural-comparisons) | global | value:false | value:false | value:false | value:true | Potential bug |
+| [mixed-annotated](README.md#structural-comparisons) | global | value:false | value:true | value:true | value:true | Potential bug |
 | [length](README.md#unicode-and-square-roots) | global | value:2 | value:2 | value:1 | value:1 | Bug in Lean Core |
 | [collision](README.md#unicode-and-square-roots) | global | value:false | value:false | value:true | value:true | Bug in Lean Core |
 | [sqrt](README.md#unicode-and-square-roots) | global | runtime:overflow | runtime:domain-error | value:~0 | value:~0 | Bug in Lean Core |
 | [caught-payload](README.md#caught-errors) | global | resolve:missing-builtin-prims | value:26 | value:13 | value:13 | Potential bug |
 | [object-plus](README.md#objects) | global | value:3 | type:type-error | type:type-error | runtime:stuck | Expected behaviour |
-| [new-row](README.md#objects) | global | value:101 | value:42 | value:42 | value:42 | Open question |
-| [bang-data](README.md#objects) | global | compile:mutable-field-nyi | value:7 | value:7 | value:7 | Control |
-| [bang-nested](README.md#objects) | global | compile:mutable-field-nyi | value:true | value:true | value:true | Control |
-| [bang-plain](README.md#objects) | global | compile:mutable-field-nyi | value:false | value:false | value:false | Control |
+| [new-row](README.md#objects) | global | value:101 | value:42 | value:42 | value:42 | Potential bug |
+| [bang-data](README.md#objects) | global | compile:mutable-field-nyi | value:7 | value:7 | value:7 | Potential bug |
+| [bang-nested](README.md#objects) | global | compile:mutable-field-nyi | value:true | value:true | value:true | Potential bug |
+| [bang-plain](README.md#objects) | global | compile:mutable-field-nyi | value:false | value:false | value:false | Potential bug |
 | [bang-wide](README.md#objects) | global | compile:mutable-field-nyi | type:type-error | type:type-error | value:false | Expected behaviour |
 | [bang-caught](README.md#objects) | global | resolve:missing-builtin-prims | type:type-error | type:type-error | value:false | Expected behaviour |
 
@@ -36,7 +38,7 @@ module import before running the program. In bang-caught the typed compiler also
 `compile:mutable-field-nyi` records phase0’s missing mutable-field desugaring.
 
 The [assessments](README.md#cases) describe how we interpret the differences.
-The replay checks the four recorded outcomes only.
+The replay checks the four recorded outcomes only. The [agreement report](README.md#check-agreement-separately) flags three Lean disagreements.
 
 - `value:` gives the returned value. `runtime:` records what happened during
   execution. `runtime:stuck` means Core could make no further step.

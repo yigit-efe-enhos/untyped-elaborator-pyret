@@ -28,11 +28,11 @@ PYRET
 ```
 
 Read the last line. Exact 12 means the saved function saw 1 and projecting
-the inherited method saw 2. Start with [Member and Surface](../src/Reference.lean#L26).
-Then read [decodeNode](../src/Reference.lean#L147). It splits the receiver
+the inherited method saw 2. Start with [Member and Surface](../src/Reference.lean#L32).
+Then read [decodeNode](../src/Reference.lean#L129). It splits the receiver
 from the arguments. A section such as `_.m(_)` takes the receiver first.
 
-[translate](../src/Reference.lean#L572) places self outside the argument
+[translate](../src/Reference.lean#L568) places self outside the argument
 lambda. For `method f(s,a,b)`, the body sees a at slot 0, b at 1 and s
 at 2. Projection supplies s. Core extension keeps unmodified fields.
 See `formal/StaticPyret/Semantics.lean` lines 656–708.
@@ -66,8 +66,8 @@ PYRET
 ```
 
 Expect 11. Dot projects a field. Bang reads the projected cell once, so
-here it returns the original inner cell. [translateMembers](../src/Reference.lean#L647)
-allocates mutable fields. [updateRecord](../src/Reference.lean#L535)
+here it returns the original inner cell. [translateMembers](../src/Reference.lean#L659)
+allocates mutable fields. [updateRecord](../src/Reference.lean#L549)
 evaluates the receiver and all right sides before writing. Try swapping two
 fields, then make the final right side raise. A failed update leaves earlier
 effects of evaluating its operands intact.
@@ -86,9 +86,10 @@ npm_config_offline=true bash corpus/replay.sh
 ```
 
 The longer runs take several minutes. Expect 11 provisional checks,
-345 default checks and 20 cases with zero unexpected outcomes. The
+345 default checks and 22 cases with zero unexpected outcomes. The
 [recorded differences](../corpus/README.md) include the earlier tolerance,
-Unicode, square-root and caught-message examples. Matching this table
+Unicode, square-root and caught-message examples. The [agreement report](../corpus/README.md#check-agreement-separately)
+exits 1 for three Lean disagreements. Matching this table
 does not establish universal agreement. These examples use closed
 contexts. Modules, row and key polymorphism and general annotation
 semantics remain outside this review.

@@ -23,6 +23,12 @@ inductive Pattern where
 private def Pattern.root : Pattern → Binder
   | .bind b _ => b
 
+/-
+Represent a source object member
+name: field name
+value: field initializer or method
+isMutable: flag indicating whether ref was explicitly specified
+-/
 structure Member (α : Type) where
   name : String
   value : α
@@ -38,6 +44,8 @@ Rough literals → IEEE 754 binary64 bits
 Rough fractions → numerator and denominator with rough = true
 
 Parentheses → preserved until the mixed-operator check
+
+Methods → first argument stored separately as the receiver (bound on projection)
 -/
 inductive Surface where
   | rational (loc : String) (num : Int) (den : Nat) (rough : Bool)
@@ -394,7 +402,6 @@ private def scan : Expr :=
     (.let_ .top result (.if_ (eq (.bvar 0) (num 1)) (num 1) more))
 
 private def children : Expr :=
-  -- The four child fields precede the visit arguments (a, b, seen) and recursive functions.
   let initial := Expr.if_ (.primApp .strEqual [.bvar 1, .lit (.str "")]) (num 0) (num 2)
   let run := fun seen => Expr.app (.bvar 8) [.bvar 2, .bvar 3, num 0, seen, initial]
   let previous := Expr.app (.bvar 8) [.bvar 0, .bvar 1]
@@ -532,10 +539,15 @@ private def initializeCells (values : List Expr) (body : Expr) : Expr :=
   let writes := values.zipIdx.foldr (fun (v, i) tail => .seq (.setRef (.bvar i) v) tail) body
   values.foldr (fun _ tail => .let_ (.ref .top) (.allocUninit .top) tail) writes
 
+/-
+Decision:
+Evaluate the receiver and all field values before performing any updates
+Write to the existing cells in source order and return the original receiver
+
+Consistent with Static Pyret.
+-/
 private def updateRecord (base : Expr) (fields : List (String × Expr)) : Expr :=
   if fields.isEmpty then base else
-    -- Application evaluates the receiver and all RHSs before the first write.
-    -- Slot 0 holds the receiver; slot i+1 holds the value for field i.
     let (names, values) := fields.unzip
     let receiver := Expr.bvar 0
     let writes := names.zipIdx.foldr (fun (name, i) rest =>
@@ -550,6 +562,7 @@ Check primitive arity during translation using δ_ty following Static Pyret
 Raise a string when no branch matches and no fallback exists following Static Pyret
 Translate left ^ right into right(left); evaluating the callee before the argument following Static Pyret
 Evaluate both arguments to prim-try-catch before entering the protected computation following Static Pyret
+Translate [obj.new-row: ...] into obj.row(...) regardless of the receiver's type following Static Pyret
 -/
 mutual
 partial def translate (ctx : Scope) : Surface → Result Expr
@@ -570,7 +583,6 @@ partial def translate (ctx : Scope) : Surface → Result Expr
   | .lambda args body => do
     return .lam (List.replicate args.length .top) (← withPatterns ctx args (translate · body))
   | .method receiver args body => do
-    -- Projection supplies self outside the lambda that takes the ordinary arguments.
     let body ← withPatterns ctx (args ++ [receiver]) (translate · body)
     return .methVal .top (.lam (List.replicate args.length .top) body)
   | .letrecExpr loc binds body => do
@@ -703,6 +715,12 @@ private partial def translateBlock (ctx : Scope) : List Surface → Result Expr
   | first :: rest => return .seq (← translate ctx first) (← translateBlock ctx rest)
 end
 
+/-
+Source context × Surface → Core expression
+
+Decision:
+An empty program evaluates to nothing and an empty nested block is invalid
+-/
 def translateProgram (ctx : SourceContext) : Surface → Result Expr
   | .block _ stmts => translateBlock { context := ctx } stmts
   | body => translate { context := ctx } body
@@ -733,6 +751,7 @@ JSON packet from stdin → IO UInt32
 Workflow:
 Pyret source
 → Static Pyret parser + well-formedness check (run.cjs)
+→ Erase supported type annotations and explicit type applications during encoding
 → JSON packet
 → Json.parse
 → decode

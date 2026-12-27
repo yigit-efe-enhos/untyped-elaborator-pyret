@@ -30,6 +30,13 @@ module.exports = [
   example("mixed-stored", "cmp" + mixed,
     ["value:false", "value:true", "value:true", "value:true"], "cmp = within-abs(1)\n"),
 
+  example("mixed-inferred", "within-abs(1)({lam(): 1 end; 0}, b)",
+    ["value:false", "value:false", "value:false", "value:true"],
+    "b = {9; 0}\n"),
+  example("mixed-annotated", "within-abs(1)({lam(): 1 end; 0}, b)",
+    ["value:false", "value:true", "value:true", "value:true"],
+    "b :: {Any; Number} = {9; 0}\n"),
+
   example("length", 'string-length("\\uDBF6\\uDC00")',
     ["value:2", "value:2", "value:1", "value:1"]),
   example("collision", '"\\uDBF6\\uDC00" == "\\uD800"',
