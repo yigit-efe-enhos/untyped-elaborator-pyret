@@ -2,7 +2,7 @@
 // No typed result is supplied to the untyped elaborator or used to choose its expected result
 const fs = require("node:fs");
 const { spawnSync } = require("node:child_process");
-const cases = require("./cases.cjs");
+const { selectCases, fourWay } = require("./suites.cjs");
 const lanes = ["Ordinary JS", "Static Pyret",
   "Typed Lean", "Untyped elaborated"];
 const fuel = 10000;
@@ -131,14 +131,9 @@ async function typed(source, raw) {
 }
 
 async function main() {
+  const cases = selectCases(process.argv.slice(2));
   const dir = fs.mkdtempSync(outputDir + "/run-");
-  const table = [
-    "# Observed outcomes", "",
-    "Run with `bash corpus/replay.sh` on the [pinned build](README.md#replay).",
-    "Context applies to the three Static-side paths. The ordinary path uses its defaults.",
-    "See [expectations](cases.cjs) and the [reading guide](README.md#what-each-column-runs).", "",
-    "| Case | Context | " + lanes.join(" | ") + " |", "|---|---|---|---|---|---|",
-  ];
+  const tables = new Map();
   let changes = 0;
   for (const test of cases) {
     const source = test.header + test.declarations + test.expression;
@@ -150,7 +145,12 @@ async function main() {
     ];
     fs.writeFileSync(dir + "/" + test.id + ".json", serialize({ test, lanes, results, raw }));
     const context = test.header ? "empty" : "global";
-    table.push("| " + [test.id, context, ...results].join(" | ") + " |");
+    const report = fourWay.has(test.id) ? "regressions" : "observed";
+    if (!tables.has(report)) tables.set(report, []);
+    // Raw results retain the shared compiler diagnostic in both typed slots.
+    const displayed = results.slice();
+    if (raw.staticFailure) displayed[2] = "Not run";
+    tables.get(report).push("| " + [test.id, context, ...displayed].join(" | ") + " |");
     console.log(test.id, ...results);
     results.forEach((actual, i) => {
       if (actual === test.expected[i]) return;
@@ -158,7 +158,13 @@ async function main() {
       console.error(test.id, lanes[i], "expected", test.expected[i], "observed", actual);
     });
   }
-  fs.writeFileSync(dir + "/observed.md", table.join("\n") + "\n");
+  for (const [report, rows] of tables) {
+    const title = report === "observed" ? "# Disagreement corpus" : "# Four-way regressions";
+    const lines = [title, "", "| Case | Context | " + lanes.join(" | ") + " |",
+      "|---|---|---|---|---|---|", ...rows];
+    fs.writeFileSync(dir + "/" + report + ".md", lines.join("\n") + "\n");
+    console.log(report, rows.length, "cases");
+  }
   console.log(cases.length, "cases,", changes, "unexpected outcomes. Logs in", dir);
   if (changes) process.exitCode = 1;
 }

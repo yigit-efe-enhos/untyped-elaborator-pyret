@@ -211,15 +211,17 @@ Static Pyret can specialize a comparison using inferred types. The revised
 Core short-circuits mismatches consistently and uses Boolean rather than
 numeric mismatch sentinels. Both the direct and stored forms of
 `within-rel(2)({1;0}, {10;1})` now return false on all three Static paths,
-as do both annotation-only mixed-function controls. See the
-[comparison cases](corpus/README.md#structural-comparisons). This is
-observational evidence, not a proof of equivalence between the two lowerings.
+as do both [mixed-function regressions](tests/four-way.cjs) that differ only
+by an annotation. See the [relative tolerance cases](corpus/README.md#structural-comparisons).
+Equivalence of the two lowerings remains unproved.
 
 ## Compare execution paths
 
 [Run the comparison corpus](corpus/README.md) with `bash corpus/replay.sh`.
-The [observed results](corpus/observed.md) show which differences arise
-before execution and which appear only in a particular evaluator.
+The [observed results](corpus/observed.md) cover 14 differences. The same
+command runs [eight four-way regressions](tests/four-way.cjs) in a separate
+report. Run the [independent agreement check](corpus/README.md#check-agreement-separately)
+on the printed directory to compare the implementations.
 
 ## Replay the checks
 
@@ -238,7 +240,7 @@ Core represents strings and field names with UTF-16 code units. The bridge
 passes the parser's code units directly into `PString`, preserving both
 surrogate pairs and lone surrogates. The earlier Unicode collision and
 subnormal square-root discrepancies are resolved on the updated pin.
-The comparison corpus's square-root result records the exact binary64 bits
+The [square-root regression](tests/four-way.cjs) records the exact binary64 bits
 in the three Static lanes.
 
 [The surface inventory](docs/surface-coverage.csv) is a historical source audit of

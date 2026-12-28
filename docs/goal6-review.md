@@ -48,11 +48,11 @@ PYRET
 ```
 
 Expect true. Remove the parameter annotation and expect true again.
-[The bridge](../src/run.cjs#L21) erases simple signatures and type
+[The bridge](../src/run.cjs#L26) erases simple signatures and type
 applications. No value is rebuilt. Typed Core uses `instFields` for
 specialization, retaining the record identity and binding methods later.
 See `formal/StaticPyret/Eval.lean` lines 167–187. Try the
-[polymorphic method tests](../tests/regression.cjs#L348) next.
+[polymorphic method tests](../tests/regression.cjs#L354) next.
 
 ## 3. Which cell changes?
 
@@ -91,13 +91,14 @@ and the provisional suite passed 11. The prior 345 cases remain, with one
 valid plain-object constructor test added and the buggy previous example
 retained as a stuck control. Canonical upstream error tags were updated in
 three assertions (two non-integer cases and one negative tolerance).
-The 22 regression corpus inputs remain
-identical to the earlier pin. Re-run the separate strict agreement gate using
-the printed run directory (see [the corpus guide](../corpus/README.md#check-agreement-separately)).
-On the new pin the gate reports 16 checked, 6 excluded, zero incomplete, and
-16 three-way matches (exit 0). The first replay was recorded before changing
-any expectations. It found 21 changed observations; the refreshed expectations
-then matched all 88 observations in the second replay.
+The default replay retains all 22 inputs and 88 recorded outcomes from
+`27780a21`. It writes separate tables for [14 differences](../corpus/observed.md)
+and [eight four-way regressions](../tests/four-way.cjs). Run the
+[independent agreement check](../corpus/README.md#check-agreement-separately)
+on the printed directory. At this pin it reports 16 checked, 6 excluded,
+zero incomplete, 16 three-way matches and 8 four-way regression matches.
+The original comparison with the earlier pin found 21 changed observations
+before updating expectations.
 
 Two additional checks use the same built reference and diagnostic compiler:
 
@@ -128,7 +129,7 @@ counts are not additive.
   payload through. Canonical tags replace the old JavaScript-specific messages.
 - [UTF-16 and scaled numeric operations](https://github.com/jpolitz/pyret-lang/commit/ef9169900135bbbb2f6d1285f273db0c6a8ecd44): the reference uses native
   `PString` for literals and field keys, converting the parser's UTF-16 arrays
-  directly, and retains exact rough-number bits in the corpus report.
+  directly, and retains exact rough-number bits in the four-way regression report.
 
 Native Lean and generated Static JS were tested; the separate WASM build was
 not run because Emscripten is not available on this machine.

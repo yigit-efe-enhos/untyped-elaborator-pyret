@@ -21,4 +21,4 @@ make phaseA-deps build/bundled-node-deps.js >comparison/ordinary.log 2>&1 || ord
 src/ts-compiler/node_modules/.bin/tsc -p src/ts-compiler --outDir comparison/ts-compiler \
   >comparison/typed.log 2>&1 || typed=unavailable
 (cd formal && lake build sp-cli) >comparison/core.log 2>&1 || core=unavailable
-node ../../../corpus/run.cjs
+node ../../../corpus/run.cjs "$@"

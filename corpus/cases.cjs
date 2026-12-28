@@ -4,7 +4,6 @@
 
 const type = "type:type-error";
 const compare = "({1; 0}, {10; 1})";
-const mixed = "({lam(): 1 end; 0}, {9; 0})";
 
 function example(id, expression, expected, declarations = "", header = "") {
   return { id, expression, expected, declarations, header };
@@ -25,24 +24,6 @@ module.exports = [
     ["runtime:div-by-zero", "value:false", "value:false", "value:false"]),
   example("relative-stored", "cmp" + compare,
     ["runtime:div-by-zero", "value:false", "value:false", "value:false"], "cmp = within-rel(2)\n"),
-  example("mixed-direct", "within-abs(1)" + mixed,
-    ["value:false", "value:false", "value:false", "value:false"]),
-  example("mixed-stored", "cmp" + mixed,
-    ["value:false", "value:false", "value:false", "value:false"], "cmp = within-abs(1)\n"),
-
-  example("mixed-inferred", "within-abs(1)({lam(): 1 end; 0}, b)",
-    ["value:false", "value:false", "value:false", "value:false"],
-    "b = {9; 0}\n"),
-  example("mixed-annotated", "within-abs(1)({lam(): 1 end; 0}, b)",
-    ["value:false", "value:false", "value:false", "value:false"],
-    "b :: {Any; Number} = {9; 0}\n"),
-
-  example("length", 'string-length("\\uDBF6\\uDC00")',
-    ["value:2", "value:2", "value:2", "value:2"]),
-  example("collision", '"\\uDBF6\\uDC00" == "\\uD800"',
-    ["value:false", "value:false", "value:false", "value:false"]),
-  example("sqrt", "num-sqrt(2 / num-expt(10, 620))",
-    ["value:~1.4142135623731e-310", "value:rough-bits:28624001168207", "value:rough-bits:28624001168207", "value:rough-bits:28624001168207"]),
 
   example("caught-payload", `prim-try-catch(lam() block:
   _ = 1 / 0
@@ -52,8 +33,6 @@ end, lam(t,p): string-length(to-repr(p)) end)`,
 
   example("object-plus", "p + 2", ["value:3", type, type, "runtime:stuck"],
     "p = {x: 1, method _plus(self, y): self.x + y end}\n"),
-  example("new-row", "[r.new-row: 1]", ["value:101", "value:101", "value:101", "value:101"],
-    "r = {new-row: {make1: lam(x): 101 end}, method row(self, x): 42 end}\n"),
 
   example("bang-data", "o!x",
     ["compile:mutable-field-nyi", "value:7", "value:7", "value:7"],

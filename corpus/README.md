@@ -1,9 +1,9 @@
 [Observed results](observed.md) $\cdot$ [Source and expectations](cases.cjs) $\cdot$ [Replay](#replay)
 
-These same 22 examples record values, errors and program acceptance on the
-updated pin [ef916990](https://github.com/jpolitz/pyret-lang/commit/ef9169900135bbbb2f6d1285f273db0c6a8ecd44).
-Historical differences at f40365fb are noted where upstream has repaired them.
-A difference in the stage that reports the same rejection is excluded.
+These 14 examples differ in a value, error or program acceptance at
+[ef916990](https://github.com/jpolitz/pyret-lang/commit/ef9169900135bbbb2f6d1285f273db0c6a8ecd44).
+The [eight examples with four matching results](../tests/four-way.cjs)
+run separately from this table. The default replay runs both sets.
 
 ## What each column runs
 
@@ -24,31 +24,33 @@ All cases use the global context on the three Static-side paths (no header,
 
 ## Cases
 
-**Expected behaviour** marks intentional differences. **Potential bug** marks
-a discrepancy awaiting confirmation. **Bug in …** identifies a confirmed issue.
-The [agreement report](#check-agreement-separately) compares observed results
-independently of these assessments.
+**Expected behaviour** identifies a documented Static Pyret rule. Where the
+ordinary result remains open, the label applies only to Static Pyret.
+An ordinary compiler or harness limitation leaves the runtime result unknown.
+A Static type error excludes the program from the three-way comparison.
+The [agreement check](#check-agreement-separately) ignores these assessments.
 
 ### Branches
 
 - **if-types** uses `if true: 42 else: "no" end`.
   Ordinary JS and Untyped elaborated return 42.
-  Static Pyret requires compatible branch types and rejects the program.
+  Without an expected union type, Static Pyret rejects the incompatible branches.
+  See the [explicit union example](https://github.com/jpolitz/pyret-lang/blob/ef9169900135bbbb2f6d1285f273db0c6a8ecd44/lang/tests/static/language/core.js#L41) and [branch check](https://github.com/jpolitz/pyret-lang/blob/ef9169900135bbbb2f6d1285f273db0c6a8ecd44/lang/tests/static/language/core.js#L597-L605).
 
-  **Expected behaviour.**
+  **Expected behaviour (Static type check).**
 
 - **dead-arity** replaces `"no"` with `not(true, false)`. Ordinary JS returns 42 without calling `not`.
-  Static Pyret rejects the extra argument during type checking.
+  Static Pyret checks [builtin arity](https://github.com/jpolitz/pyret-lang/blob/ef9169900135bbbb2f6d1285f273db0c6a8ecd44/lang/src/ts-compiler/src/static/infer-expr.ts#L6311-L6318) even in the skipped branch.
   The untyped elaborator checks this builtin’s argument count
   during translation.
 
-  **Expected behaviour.**
+  **Expected behaviour (Static type check).**
 
 ### Operators
 
-- **plus** evaluates `"a" + "b"`. Ordinary JS returns `"ab"`. Static Pyret defines `+` for numbers and rejects the strings. The untyped elaborator emits numeric addition and Core gets stuck on the strings.
+- **plus** evaluates `"a" + "b"`. Ordinary JS returns `"ab"`. Static Pyret [requires numbers for `+`](https://github.com/jpolitz/pyret-lang/blob/ef9169900135bbbb2f6d1285f273db0c6a8ecd44/lang/tests/static/language/core.js#L468-L478) and rejects the strings. The untyped elaborator emits numeric addition and Core gets stuck on the strings.
 
-  **Expected behaviour.**
+  **Expected behaviour (Static type check).**
 
 ### Scope
 
@@ -79,9 +81,10 @@ independently of these assessments.
 
   Ordinary JS rejects the assignment because it treats `x` as immutable
   here. Static Pyret, Typed Lean and Untyped elaborated return 3.
-  Whether Ordinary JS should accept this program remains open.
+  Static Pyret [allocates a mutable cell](https://github.com/jpolitz/pyret-lang/blob/ef9169900135bbbb2f6d1285f273db0c6a8ecd44/lang/src/ts-compiler/src/static/infer-expr.ts#L5323-L5355).
+  Whether ordinary Pyret should accept this program remains open.
 
-  **Potential bug (in regular Pyret)**
+  **Expected behaviour in Static Pyret, open in ordinary Pyret.**
 
 ### Structural comparisons
 
@@ -90,53 +93,15 @@ independently of these assessments.
   Ordinary Pyret raises division by zero. Earlier typed Lean also raised that
   error. [Upstream fix](https://github.com/jpolitz/pyret-lang/commit/a772522bc2eba4a4408529d970a927e02b91897a).
 
-  **Fixed in Lean Core; difference from regular Pyret persists.**
-
 - **relative-stored** binds `cmp = within-rel(2)` and calls `cmp({1; 0}, {10; 1})`.
-  Static Pyret, Typed Lean and Untyped elaborated return `false` as before.
-  Pyret still raises division by zero.
+  Static Pyret, Typed Lean and Untyped elaborated return `false`.
+  Ordinary Pyret still raises division by zero.
 
-  **Potential bug. (Extending from above)**
+  [Upstream tests](https://github.com/jpolitz/pyret-lang/blob/ef9169900135bbbb2f6d1285f273db0c6a8ecd44/lang/tests/static/language/core.js#L297-L324)
+  require `false` for both forms. Whether ordinary Pyret should also stop
+  before the second pair remains open.
 
-- **mixed-direct** calls `within-abs(1)({lam(): 1 end; 0}, {9; 0})`.
-  All four paths return `false`. The general comparison step previously
-  inserted 0 and 1 for mismatched function and non-function children. The
-  upstream fix uses Boolean mismatch sentinels instead.
-
-  **Fixed in Lean Core.**
-
-- **mixed-stored** binds `cmp = within-abs(1)` and calls `cmp({lam(): 1 end; 0}, {9; 0})`.
-  All four paths return `false`. Previously the general driver incorrectly returned true.
-
-  **Fixed. (Extending from above)**
-
-- **mixed-inferred** and **mixed-annotated** isolate the effect of annotations. Start with these two lines and then add ` :: {Any; Number}` to `b`.
-
-  ```pyret
-  b = {9; 0}
-  within-abs(1)({lam(): 1 end; 0}, b)
-  ```
-  Both programs pass the Core checker. All four paths return false on both.
-  At f40365fb the typed paths returned false first and true after adding the
-  annotation, despite both inputs erasing to the same untyped source.
-  The repaired general comparison step removes this specific impossibility
-  witness. The general fast-path agreement theorem remains unproved.
-
-  **Fixed.**
-
-### Unicode and square roots
-
-- **length** measures U+10D800 (`"\uDBF6\uDC00"`). All four paths count two UTF-16 code units.
-
-  **Fixed in Lean Core.**
-
-- **collision** compares `"\uDBF6\uDC00" == "\uD800"`. All four paths return `false`. Core now stores the actual code units instead of smuggling lone surrogates into Plane 16.
-
-  **Fixed in Lean Core.**
-
-- **sqrt** evaluates `num-sqrt(2 / num-expt(10, 620))`. All three Static paths return the same positive subnormal (binary64 bits 28624001168207). Ordinary Pyret prints `~1.4142135623731e-310`. The prior overflow and rough-zero discrepancy is gone.
-
-  **Fixed in both backends.**
+  **Expected behaviour in Static Pyret for both forms, open in ordinary Pyret.**
 
 ### Caught errors
 
@@ -156,24 +121,15 @@ independently of these assessments.
   display message. Pyret cannot resolve `builtin-prims`.
   [Upstream fix](https://github.com/jpolitz/pyret-lang/commit/5f8f8a26cecf3cee83c79d3e5bae64ea15e74944).
 
-  **Fixed.**
+  **Ordinary harness limitation.**
 
 ### Objects
 
 - **object-plus** defines a method named `_plus`. Ordinary Pyret calls it for
-  `p + 2`. Static Pyret requires numeric operands and rejects the object.
+  `p + 2`. Static Pyret [requires numeric operands](https://github.com/jpolitz/pyret-lang/blob/ef9169900135bbbb2f6d1285f273db0c6a8ecd44/lang/tests/static/language/core.js#L478) and rejects the object.
   The untyped numeric primitive gets stuck.
 
-  **Expected behaviour.**
-
-- **new-row** uses an object with both a `new-row` constructor field and a
-  `row` method. Ordinary Pyret calls the constructor and gets 101.
-  All three Static paths now return 101 as well. The rewrite to a `row`
-  call applies only to actual tables in the typed compiler; the reference uses
-  the ordinary maker protocol for plain objects.
-  [Upstream fix](https://github.com/jpolitz/pyret-lang/commit/05d5d9264a9f768db2b8b3351116f54e774ebf94).
-
-  **Fixed.**
+  **Expected behaviour (Static type check).**
 
 - **bang-data** stores a reference in an immutable field.
 
@@ -186,14 +142,14 @@ independently of these assessments.
   Static Pyret, Typed Lean and Untyped elaborated return 7. Pyret fails
   before execution with `NYI(desugar-member): s-mutable-field`.
 
-  **Potential bug.**
+  **Ordinary compiler limitation.**
 
 - **bang-nested** changes `o` to `{ref x: inner.y}` and evaluates
   `o!x <=> inner.y`. Static Pyret, Typed Lean and Untyped elaborated return
   `true` (bang reads one cell and returns the inner reference). Pyret fails
   with the same compiler error as above.
 
-  **Potential bug. (Extending from above)**
+  **Ordinary compiler limitation.**
 
 - **bang-plain** calls bang on a field of an object returned by a conditional.
 
@@ -206,14 +162,14 @@ independently of these assessments.
   Static Pyret, Typed Lean and Untyped elaborated return `false`. Pyret
   fails with the same compiler error, so its runtime behaviour is unknown.
 
-  **Potential bug.**
+  **Ordinary compiler limitation.**
 
 - **bang-wide** replaces `keep(v)` with `keep(v :: {x :: Any})` in the
-  previous example. [Static Pyret requires bang's field to have reference type](https://github.com/jpolitz/pyret-lang/blob/f40365fb8424c2fa74d502689b2375a280637776/lang/src/ts-compiler/src/static/infer-expr.ts#L1556-L1581)
+  previous example. [Static Pyret requires bang's field to have reference type](https://github.com/jpolitz/pyret-lang/blob/ef9169900135bbbb2f6d1285f273db0c6a8ecd44/lang/src/ts-compiler/src/static/infer-expr.ts#L1556-L1581)
   and rejects the program. Untyped elaborated still returns `false`.
   Pyret fails with the same compiler error as above.
 
-  **Expected behaviour.**
+  **Expected behaviour (Static type check).**
 
 - **bang-caught** stores a caught exception payload in an object field
   and reads it using bang.
@@ -224,10 +180,10 @@ independently of these assessments.
   prim-try-catch(lam(): raise(o.x) end, lam(t,p): is-ref({x: p}!x) end)
   ```
 
-  Static Pyret rejects the program because [the payload has type Any](https://github.com/jpolitz/pyret-lang/blob/f40365fb8424c2fa74d502689b2375a280637776/lang/src/ts-compiler/src/static/infer-expr.ts#L6310).
+  Static Pyret rejects the program because [the payload has type Any](https://github.com/jpolitz/pyret-lang/blob/ef9169900135bbbb2f6d1285f273db0c6a8ecd44/lang/src/ts-compiler/src/static/infer-expr.ts#L6338-L6344).
   Untyped elaborated returns `false`. Pyret cannot resolve `builtin-prims`.
 
-  **Expected behaviour.**
+  **Expected behaviour (Static type check).**
 
 ## Replay
 
@@ -243,40 +199,51 @@ and installs its dependencies. Reuse only a complete build at that revision.
 The script builds the unpatched typed compiler separately so the untyped
 elaborator’s parser keeps its tuple receiver patch.
 
-The [runner](run.cjs) compares each outcome with the expectation in
-[cases.cjs](cases.cjs) and exits nonzero on a mismatch. Expectations record
-behavior at this revision, including known discrepancies. The comparison
-covers values and error categories. The caught-payload case measures a
-returned length. The runner does not compare raw payloads or stores.
+The [runner](run.cjs) checks all 88 recorded outcomes against [14 corpus
+cases](cases.cjs) and [eight regressions](../tests/four-way.cjs). It exits
+nonzero on any difference, including a change affecting every path equally.
+It checks values and error categories. The caught-payload example measures
+a returned length. No raw payloads or stores are compared.
 
-The printed `.build/reference/lang/comparison/run-*` directory contains
-the raw table, ordinary Pyret sources and a JSON file per case with inputs,
-expectations, results and diagnostics. Build logs live one directory above and may contain local paths.
+The printed directory under `.build/reference/lang/comparison/` contains
+`observed.md` for this corpus, `regressions.md` for the matching examples,
+ordinary Pyret sources and JSON for each case. The JSON retains the original
+inputs, expectations, observations and diagnostics. Build logs live one directory
+above and may contain local paths.
 
 ## Check agreement separately
 
-After replay, use its printed run directory in place of `run-XXXXXX`.
+Use the printed run directory in place of `run-XXXXXX`.
 
 ```sh
 node corpus/agreement.cjs .build/reference/lang/comparison/run-XXXXXX
 ```
 
-Replay checks recorded expectations. This report ignores expectations and
-compares all three Static paths on compiler-accepted, Core-checked
-inputs, reporting differences by pair. Ordinary JS has no
-role in this check. The comparison covers recorded values and error
-categories only. A finite run cannot establish a theorem.
+This check ignores expected values. It compares Static JS, typed Lean and
+Untyped elaborated after a successful Core check. Only the six named type
+errors above are excluded. For the eight regressions it also compares
+ordinary Pyret. For `sqrt` alone, the ordinary display `~1.4142135623731e-310`
+round-trips to the same binary64 bits (28624001168207) as the other three
+paths. Replay checks the original display and all three bit strings separately.
 
-On this pin 6 inputs are excluded and 16 checked. All 16 match across all
-three Static paths, with no incomplete observations. Ordinary Pyret still has
-separate differences and harness limitations; the agreement gate is not a
-claim about regular Pyret or a universal theorem.
+| Selection | Inputs | Static type errors | Three-way matches | Four-way regressions |
+|---|---:|---:|---:|---:|
+| Default | 22 | 6 | 16 | 8 |
+| `--corpus` | 14 | 6 | 8 | 0 |
+| `--regressions` | 8 | 0 | 8 | 8 |
 
-Exit 1 signals any disagreement among the three Static paths. Exit 2 takes
-precedence for incomplete evidence, including missing or different inputs,
-unknown outcomes, timeouts, unavailable Static paths or no checked cases.
-Exit 0 requires a complete report with all checked cases in three-way agreement.
-The square-root observation compares exact binary64 bits in the Static lanes.
+To run one set, use the same flag for both commands. For example,
+
+```sh
+bash corpus/replay.sh --regressions
+node corpus/agreement.cjs .build/reference/lang/comparison/run-XXXXXX --regressions
+```
+
+Exit 1 signals disagreement. Exit 2 takes precedence for incomplete evidence,
+including missing or different inputs, unclassified or unavailable outcomes,
+unexpected rejections and missing Core checks. Exit 0 requires agreement on
+all selected comparisons with at least one checked input. These finite results
+do not establish a theorem.
 
 For additional repair-focused checks after a completed build and replay:
 

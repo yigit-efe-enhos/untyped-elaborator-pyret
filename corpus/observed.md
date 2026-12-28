@@ -8,44 +8,37 @@ Ordinary JS always uses the default imports. The two Lean columns share Core.
 
 | Case | Context | Ordinary JS | Static Pyret | Typed Lean | Untyped elaborated | Assessment |
 |---|---|---|---|---|---|---|
-| [if-types](README.md#branches) | global | value:42 | type:type-error | type:type-error | value:42 | Expected behaviour |
-| [dead-arity](README.md#branches) | global | value:42 | type:type-error | type:type-error | translation:arity | Expected behaviour |
-| [plus](README.md#operators) | global | value:"ab" | type:type-error | type:type-error | runtime:stuck | Expected behaviour |
+| [if-types](README.md#branches) | global | value:42 | type:type-error | Not run | value:42 | Expected behaviour (Static type check) |
+| [dead-arity](README.md#branches) | global | value:42 | type:type-error | Not run | translation:arity | Expected behaviour (Static type check) |
+| [plus](README.md#operators) | global | value:"ab" | type:type-error | Not run | runtime:stuck | Expected behaviour (Static type check) |
 | [capture](README.md#scope) | global | value:2 | value:1 | value:1 | value:1 | Expected behaviour |
-| [let-var](README.md#scope) | global | resolve:immutable | value:3 | value:3 | value:3 | Potential bug |
-| [relative-direct](README.md#structural-comparisons) | global | runtime:div-by-zero | value:false | value:false | value:false | Fixed; ordinary Pyret differs |
-| [relative-stored](README.md#structural-comparisons) | global | runtime:div-by-zero | value:false | value:false | value:false | Potential bug |
-| [mixed-direct](README.md#structural-comparisons) | global | value:false | value:false | value:false | value:false | Fixed |
-| [mixed-stored](README.md#structural-comparisons) | global | value:false | value:false | value:false | value:false | Fixed |
-| [mixed-inferred](README.md#structural-comparisons) | global | value:false | value:false | value:false | value:false | Fixed |
-| [mixed-annotated](README.md#structural-comparisons) | global | value:false | value:false | value:false | value:false | Fixed |
-| [length](README.md#unicode-and-square-roots) | global | value:2 | value:2 | value:2 | value:2 | Fixed in Lean Core |
-| [collision](README.md#unicode-and-square-roots) | global | value:false | value:false | value:false | value:false | Fixed in Lean Core |
-| [sqrt](README.md#unicode-and-square-roots) | global | value:~1.4142135623731e-310 | value:rough-bits:28624001168207 | value:rough-bits:28624001168207 | value:rough-bits:28624001168207 | Fixed in both backends |
-| [caught-payload](README.md#caught-errors) | global | resolve:missing-builtin-prims | value:13 | value:13 | value:13 | Fixed; ordinary harness limitation |
-| [object-plus](README.md#objects) | global | value:3 | type:type-error | type:type-error | runtime:stuck | Expected behaviour |
-| [new-row](README.md#objects) | global | value:101 | value:101 | value:101 | value:101 | Fixed |
-| [bang-data](README.md#objects) | global | compile:mutable-field-nyi | value:7 | value:7 | value:7 | Potential bug |
-| [bang-nested](README.md#objects) | global | compile:mutable-field-nyi | value:true | value:true | value:true | Potential bug |
-| [bang-plain](README.md#objects) | global | compile:mutable-field-nyi | value:false | value:false | value:false | Potential bug |
-| [bang-wide](README.md#objects) | global | compile:mutable-field-nyi | type:type-error | type:type-error | value:false | Expected behaviour |
-| [bang-caught](README.md#objects) | global | resolve:missing-builtin-prims | type:type-error | type:type-error | value:false | Expected behaviour |
+| [let-var](README.md#scope) | global | resolve:immutable | value:3 | value:3 | value:3 | Expected behaviour in Static Pyret, open in ordinary Pyret |
+| [relative-direct](README.md#structural-comparisons) | global | runtime:div-by-zero | value:false | value:false | value:false | Expected behaviour in Static Pyret, open in ordinary Pyret |
+| [relative-stored](README.md#structural-comparisons) | global | runtime:div-by-zero | value:false | value:false | value:false | Expected behaviour in Static Pyret, open in ordinary Pyret |
+| [caught-payload](README.md#caught-errors) | global | resolve:missing-builtin-prims | value:13 | value:13 | value:13 | Ordinary harness limitation |
+| [object-plus](README.md#objects) | global | value:3 | type:type-error | Not run | runtime:stuck | Expected behaviour (Static type check) |
+| [bang-data](README.md#objects) | global | compile:mutable-field-nyi | value:7 | value:7 | value:7 | Ordinary compiler limitation |
+| [bang-nested](README.md#objects) | global | compile:mutable-field-nyi | value:true | value:true | value:true | Ordinary compiler limitation |
+| [bang-plain](README.md#objects) | global | compile:mutable-field-nyi | value:false | value:false | value:false | Ordinary compiler limitation |
+| [bang-wide](README.md#objects) | global | compile:mutable-field-nyi | type:type-error | Not run | value:false | Expected behaviour (Static type check) |
+| [bang-caught](README.md#objects) | global | resolve:missing-builtin-prims | type:type-error | Not run | value:false | Expected behaviour (Static type check) |
 
 ## Reading the results
 
-`resolve:missing-builtin-prims` means Ordinary JS rejected the internal
-module import before running the program. In bang-caught the typed compiler also rejects the source.
-`compile:mutable-field-nyi` records phase0’s missing mutable-field desugaring.
+The [14 examples](README.md#cases) include eight checked programs where
+Static JS, typed Lean and the untyped elaborator agree. The remaining six
+are Static type errors. **Not run** means the shared compiler rejected the
+source before either typed backend could execute. The raw JSON preserves
+the single diagnostic in both typed slots.
 
-The [assessments](README.md#cases) describe how we interpret the differences.
-The replay checks the four recorded outcomes only. The [agreement report](README.md#check-agreement-separately) reports all 16 Core-checked inputs in three-way agreement, with 6 typed rejections and no incomplete outcomes.
+- `resolve:missing-builtin-prims` means the ordinary harness could not load the internal module.
+  `compile:mutable-field-nyi` means phase0 lacks mutable-field desugaring.
+  Neither tells us what ordinary Pyret would return.
+- `resolve:`, `compile:`, `type:` and `translation:` record failures before execution.
+  `value:` and `runtime:` record results during execution. `runtime:stuck` means Core
+  could make no further step.
+- `unavailable:` indicates a tool failure and `unknown:` an unclassified result.
+  Both fail the check.
 
-- `value:` gives the returned value. `runtime:` records what happened during
-  execution. `value:rough-bits:` records exact binary64 bits in the Static lanes.
-  Ordinary JS prints its usual numeral. `runtime:stuck` means Core could make no further step.
-- `resolve:`, `type:`, `compile:` and `translation:` record rejections before
-  execution. The two typed columns share a compiler, so a repeated type or
-  well-formedness error represents one rejection. Neither backend ran.
-- `unavailable:` indicates a tool failure and `unknown:` an unclassified
-  result. Neither counts as a match. If setup fails before the runner starts,
-  no cases run.
+The [eight four-way regressions](../tests/four-way.cjs) run alongside these
+cases by default. See [replay and agreement](README.md#replay) for the two checks.
