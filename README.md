@@ -228,7 +228,7 @@ node tests/regression.cjs
 node tests/regression.cjs --provisional
 ```
 
-The suite passed 345 default checks and 11 provisional observations.
+The suite passed 346 default checks (all previous inputs retained) and 11 provisional observations.
 The summaries count expected evaluator errors under `failures`. A passing suite
 exits zero. The provisional group records current builtin names and aliases,
 no-match errors, tuple bounds and equality behavior. These finite checks do

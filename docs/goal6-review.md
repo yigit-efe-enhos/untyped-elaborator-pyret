@@ -85,7 +85,13 @@ node tests/regression.cjs
 npm_config_offline=true bash corpus/replay.sh
 ```
 
-The longer runs take several minutes. The 22 regression corpus inputs remain
+The longer runs take several minutes. The default suite passed 346 checks
+(210 values, 50 expected runtime failures, 83 rejections, 3 malformed packets),
+and the provisional suite passed 11. The prior 345 cases remain, with one
+valid plain-object constructor test added and the buggy previous example
+retained as a stuck control. Canonical upstream error tags were updated in
+three assertions (two non-integer cases and one negative tolerance).
+The 22 regression corpus inputs remain
 identical to the earlier pin. Re-run the separate strict agreement gate using
 the printed run directory (see [the corpus guide](../corpus/README.md#check-agreement-separately)).
 On the new pin the gate reports 16 checked, 6 excluded, zero incomplete, and
@@ -124,6 +130,8 @@ counts are not additive.
   `PString` for literals and field keys, converting the parser's UTF-16 arrays
   directly, and retains exact rough-number bits in the corpus report.
 
+Native Lean and generated Static JS were tested; the separate WASM build was
+not run because Emscripten is not available on this machine.
 Core and the typed compiler were not modified. These finite observations are
 not a theorem of contextual equivalence. General equality fast-path agreement,
 modules, actual tables, row and key polymorphism, custom ADT equality hooks,
