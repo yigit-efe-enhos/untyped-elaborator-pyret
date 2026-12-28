@@ -22,37 +22,37 @@ module.exports = [
     ["resolve:immutable", "value:3", "value:3", "value:3"]),
 
   example("relative-direct", "within-rel(2)" + compare,
-    ["runtime:div-by-zero", "value:false", "runtime:div-by-zero", "value:false"]),
+    ["runtime:div-by-zero", "value:false", "value:false", "value:false"]),
   example("relative-stored", "cmp" + compare,
     ["runtime:div-by-zero", "value:false", "value:false", "value:false"], "cmp = within-rel(2)\n"),
   example("mixed-direct", "within-abs(1)" + mixed,
-    ["value:false", "value:false", "value:false", "value:true"]),
+    ["value:false", "value:false", "value:false", "value:false"]),
   example("mixed-stored", "cmp" + mixed,
-    ["value:false", "value:true", "value:true", "value:true"], "cmp = within-abs(1)\n"),
+    ["value:false", "value:false", "value:false", "value:false"], "cmp = within-abs(1)\n"),
 
   example("mixed-inferred", "within-abs(1)({lam(): 1 end; 0}, b)",
-    ["value:false", "value:false", "value:false", "value:true"],
+    ["value:false", "value:false", "value:false", "value:false"],
     "b = {9; 0}\n"),
   example("mixed-annotated", "within-abs(1)({lam(): 1 end; 0}, b)",
-    ["value:false", "value:true", "value:true", "value:true"],
+    ["value:false", "value:false", "value:false", "value:false"],
     "b :: {Any; Number} = {9; 0}\n"),
 
   example("length", 'string-length("\\uDBF6\\uDC00")',
-    ["value:2", "value:2", "value:1", "value:1"]),
+    ["value:2", "value:2", "value:2", "value:2"]),
   example("collision", '"\\uDBF6\\uDC00" == "\\uD800"',
-    ["value:false", "value:false", "value:true", "value:true"]),
+    ["value:false", "value:false", "value:false", "value:false"]),
   example("sqrt", "num-sqrt(2 / num-expt(10, 620))",
-    ["runtime:overflow", "runtime:domain-error", "value:~0", "value:~0"]),
+    ["value:~1.4142135623731e-310", "value:rough-bits:28624001168207", "value:rough-bits:28624001168207", "value:rough-bits:28624001168207"]),
 
   example("caught-payload", `prim-try-catch(lam() block:
   _ = 1 / 0
   0
 end, lam(t,p): string-length(to-repr(p)) end)`,
-    ["resolve:missing-builtin-prims", "value:26", "value:13", "value:13"], "include builtin-prims\n"),
+    ["resolve:missing-builtin-prims", "value:13", "value:13", "value:13"], "include builtin-prims\n"),
 
   example("object-plus", "p + 2", ["value:3", type, type, "runtime:stuck"],
     "p = {x: 1, method _plus(self, y): self.x + y end}\n"),
-  example("new-row", "[r.new-row: 1]", ["value:101", "value:42", "value:42", "value:42"],
+  example("new-row", "[r.new-row: 1]", ["value:101", "value:101", "value:101", "value:101"],
     "r = {new-row: {make1: lam(x): 101 end}, method row(self, x): 42 end}\n"),
 
   example("bang-data", "o!x",

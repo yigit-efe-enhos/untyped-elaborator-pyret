@@ -1,7 +1,8 @@
 [Observed results](observed.md) $\cdot$ [Source and expectations](cases.cjs) $\cdot$ [Replay](#replay)
 
-These 22 examples show differences in values, errors or program acceptance at
-[f40365fb](https://github.com/jpolitz/pyret-lang/commit/f40365fb8424c2fa74d502689b2375a280637776).
+These same 22 examples record values, errors and program acceptance on the
+updated pin [ef916990](https://github.com/jpolitz/pyret-lang/commit/ef9169900135bbbb2f6d1285f273db0c6a8ecd44).
+Historical differences at f40365fb are noted where upstream has repaired them.
 A difference in the stage that reports the same rejection is excluded.
 
 ## What each column runs
@@ -85,31 +86,29 @@ independently of these assessments.
 ### Structural comparisons
 
 - **relative-direct** calls `within-rel(2)({1; 0}, {10; 1})`.
-  Static Pyret and Untyped elaborated stop at the first mismatch and return `false`.
-  Typed Lean visits both pairs and raises division
-  by zero on the second. Pyret raises the same error because it
-  starts with the last tuple element.
+  The three Static paths now stop at the first mismatch and return `false`.
+  Ordinary Pyret raises division by zero. Earlier typed Lean also raised that
+  error. [Upstream fix](https://github.com/jpolitz/pyret-lang/commit/a772522bc2eba4a4408529d970a927e02b91897a).
 
-  **Potential bug.**
+  **Fixed in Lean Core; difference from regular Pyret persists.**
 
 - **relative-stored** binds `cmp = within-rel(2)` and calls `cmp({1; 0}, {10; 1})`.
-  Static Pyret, Typed Lean and Untyped elaborated return `false`. Pyret still
-  raises division by zero.
+  Static Pyret, Typed Lean and Untyped elaborated return `false` as before.
+  Pyret still raises division by zero.
 
-  **Potential bug. (Extending from above) **
+  **Potential bug. (Extending from above)**
 
 - **mixed-direct** calls `within-abs(1)({lam(): 1 end; 0}, {9; 0})`.
-  Pyret, Static Pyret and Typed Lean return `false`. Untyped elaborated follows the general comparison step (i.e. substitutes 0
-  and 1 for a function paired with a non-function child). With tolerance 1
-  the comparison returns `true`.
+  All four paths return `false`. The general comparison step previously
+  inserted 0 and 1 for mismatched function and non-function children. The
+  upstream fix uses Boolean mismatch sentinels instead.
 
-  **Potential bug.**
+  **Fixed in Lean Core.**
 
 - **mixed-stored** binds `cmp = within-abs(1)` and calls `cmp({lam(): 1 end; 0}, {9; 0})`.
-  Pyret returns `false`. Static Pyret and Typed Lean now use the general
-  comparison step and return `true` as does Untyped elaborated.
+  All four paths return `false`. Previously the general driver incorrectly returned true.
 
-  **Potential bug.**
+  **Fixed. (Extending from above)**
 
 - **mixed-inferred** and **mixed-annotated** isolate the effect of annotations. Start with these two lines and then add ` :: {Any; Number}` to `b`.
 
@@ -117,31 +116,27 @@ independently of these assessments.
   b = {9; 0}
   within-abs(1)({lam(): 1 end; 0}, b)
   ```
-  Both programs pass the Core checker. Both typed paths return false first
-  and true after annotation. Pyret returns false twice. Untyped
-  elaboration (after erasing the annotation) returns true twice. No deterministic
-  translation of their common erasure can match both typed results.
+  Both programs pass the Core checker. All four paths return false on both.
+  At f40365fb the typed paths returned false first and true after adding the
+  annotation, despite both inputs erasing to the same untyped source.
+  The repaired general comparison step removes this specific impossibility
+  witness. The general fast-path agreement theorem remains unproved.
 
-  At this pin, [specialization](https://github.com/jpolitz/pyret-lang/blob/f40365fb8424c2fa74d502689b2375a280637776/lang/src/ts-compiler/src/static/infer-zonk.ts#L1906-L1937)
-  depends on inferred types. The general driver's
-  [child comparison](https://github.com/jpolitz/pyret-lang/blob/f40365fb8424c2fa74d502689b2375a280637776/lang/formal/StaticPyret/Semantics.lean#L985-L996)
-  substitutes 0 and 1 which fall within the tolerance.
-
-  **Potential bug.**
+  **Fixed.**
 
 ### Unicode and square roots
 
-- **length** measures U+10D800 (`"\uDBF6\uDC00"`). Both JS paths count two UTF-16 code units. Both Lean paths count one.
+- **length** measures U+10D800 (`"\uDBF6\uDC00"`). All four paths count two UTF-16 code units.
 
-  **Bug in Lean Core.**
+  **Fixed in Lean Core.**
 
-- **collision** compares `"\uDBF6\uDC00" == "\uD800"`. Both JS paths return `false`. Both Lean paths return `true`. Core uses U+10D800 to represent an isolated high surrogate, which explains both discrepancies.
+- **collision** compares `"\uDBF6\uDC00" == "\uD800"`. All four paths return `false`. Core now stores the actual code units instead of smuggling lone surrogates into Plane 16.
 
-  **Bug in Lean Core.**
+  **Fixed in Lean Core.**
 
-- **sqrt** evaluates `num-sqrt(2 / num-expt(10, 620))`. Both JS paths report rough-number overflow. Static Pyret classifies it as a domain error. Both Lean paths return rough zero (`~0`).
+- **sqrt** evaluates `num-sqrt(2 / num-expt(10, 620))`. All three Static paths return the same positive subnormal (binary64 bits 28624001168207). Ordinary Pyret prints `~1.4142135623731e-310`. The prior overflow and rough-zero discrepancy is gone.
 
-  **Bug in Lean Core.**
+  **Fixed in both backends.**
 
 ### Caught errors
 
@@ -156,14 +151,12 @@ independently of these assessments.
   end, lam(t,p): string-length(to-repr(p)) end)
   ```
 
-  The three Static-side paths agree on the tag `div-by-zero`. Static Pyret
-  [passes the message](https://github.com/jpolitz/pyret-lang/blob/f40365fb8424c2fa74d502689b2375a280637776/lang/src/js/static/static-runtime.js#L3621-L3622)
-  `"/: division by zero, 1 0"`, giving 26. Typed Lean and Untyped elaborated
-  [use the tag as the payload](https://github.com/jpolitz/pyret-lang/blob/f40365fb8424c2fa74d502689b2375a280637776/lang/formal/StaticPyret/Eval.lean#L942-L947)
-  `"div-by-zero"`, giving 13. Pyret cannot resolve `builtin-prims`,
-  so it never runs the handler. [Source and expectations](cases.cjs#L47-L51).
+  All three Static paths receive the canonical string `"div-by-zero"` as
+  the payload and return 13. Static JS previously returned 26 using the richer
+  display message. Pyret cannot resolve `builtin-prims`.
+  [Upstream fix](https://github.com/jpolitz/pyret-lang/commit/5f8f8a26cecf3cee83c79d3e5bae64ea15e74944).
 
-  **Error message missmatch.**
+  **Fixed.**
 
 ### Objects
 
@@ -175,11 +168,12 @@ independently of these assessments.
 
 - **new-row** uses an object with both a `new-row` constructor field and a
   `row` method. Ordinary Pyret calls the constructor and gets 101.
-  [Static Pyret rewrites the syntax](https://github.com/jpolitz/pyret-lang/blob/f40365fb8424c2fa74d502689b2375a280637776/lang/src/ts-compiler/src/static/infer-expr.ts#L4781-L4793)
-  to a call of `row`, yielding 42. This also affects plain objects.
-  Whether the rewrite should apply to plain objects remains unclear.
+  All three Static paths now return 101 as well. The rewrite to a `row`
+  call applies only to actual tables in the typed compiler; the reference uses
+  the ordinary maker protocol for plain objects.
+  [Upstream fix](https://github.com/jpolitz/pyret-lang/commit/05d5d9264a9f768db2b8b3351116f54e774ebf94).
 
-  **Potential bug.**
+  **Fixed.**
 
 - **bang-data** stores a reference in an immutable field.
 
@@ -244,7 +238,7 @@ from the repository root.
 bash corpus/replay.sh
 ```
 
-A fresh checkout fetches [Pyret at `f40365f`](https://github.com/jpolitz/pyret-lang/tree/f40365fb8424c2fa74d502689b2375a280637776/lang)
+A fresh checkout fetches [Pyret at `ef916990`](https://github.com/jpolitz/pyret-lang/tree/ef9169900135bbbb2f6d1285f273db0c6a8ecd44/lang)
 and installs its dependencies. Reuse only a complete build at that revision.
 The script builds the unpatched typed compiler separately so the untyped
 elaborator’s parser keeps its tuple receiver patch.
@@ -268,18 +262,29 @@ node corpus/agreement.cjs .build/reference/lang/comparison/run-XXXXXX
 ```
 
 Replay checks recorded expectations. This report ignores expectations and
-compares typed Lean with untyped Lean on compiler-accepted, Core-checked
-inputs. It reports Static JS differences separately. Ordinary JS has no
+compares all three Static paths on compiler-accepted, Core-checked
+inputs, reporting differences by pair. Ordinary JS has no
 role in this check. The comparison covers recorded values and error
 categories only. A finite run cannot establish a theorem.
 
-On this pin 6 inputs are excluded and 16 checked. Nine match across all
-three Static paths. Typed Lean differs from the reference on **relative-direct**,
-**mixed-direct** and **mixed-inferred**. Only the last two have both typed
-backends agreeing against the reference. Static JS differs from typed
-Lean on five inputs, including **relative-direct**.
+On this pin 6 inputs are excluded and 16 checked. All 16 match across all
+three Static paths, with no incomplete observations. Ordinary Pyret still has
+separate differences and harness limitations; the agreement gate is not a
+claim about regular Pyret or a universal theorem.
 
-Exit 1 signals a typed Lean versus untyped disagreement. Exit 2 takes
+Exit 1 signals any disagreement among the three Static paths. Exit 2 takes
 precedence for incomplete evidence, including missing or different inputs,
 unknown outcomes, timeouts, unavailable Static paths or no checked cases.
-Exit 0 requires a complete report with no Lean disagreement.
+Exit 0 requires a complete report with all checked cases in three-way agreement.
+The square-root observation compares exact binary64 bits in the Static lanes.
+
+For additional repair-focused checks after a completed build and replay:
+
+```sh
+(cd .build/reference/lang && typed=ready core=ready node ../../../corpus/goal6-probes.cjs)
+```
+
+The probe report is independent of the original 22 inputs and checks the same
+three Static paths. It includes expected typed rejections explicitly; the
+current run has 28 checked matches and two such rejections, with no incomplete
+observations. Raw JSON per probe is written to its printed comparison directory.

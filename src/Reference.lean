@@ -30,7 +30,7 @@ value: field initializer or method
 isMutable: flag indicating whether ref was explicitly specified
 -/
 structure Member (α : Type) where
-  name : String
+  name : PString
   value : α
   isMutable : Bool
 
@@ -51,7 +51,7 @@ inductive Surface where
   | rational (loc : String) (num : Int) (den : Nat) (rough : Bool)
   | rough (loc : String) (bits : UInt64)
   | bool (value : Bool)
-  | str (value : String)
+  | str (value : PString)
   | name (loc id : String)
   | holeArg (index : Nat)
   | binding (binder : Pattern) (value : Surface)
@@ -61,7 +61,7 @@ inductive Surface where
   | construct (ctor : Surface) (values : List Surface)
   | object (fields : List (Member Surface))
   | method (receiver : Pattern) (args : List Pattern) (body : Surface)
-  | field (obj : Surface) (key : String) (bang : Bool)
+  | field (obj : Surface) (key : PString) (bang : Bool)
   | extend (base : Surface) (fields : List (Member Surface))
   | update (base : Surface) (fields : List (Member Surface))
   | recursive (binder : Binder) (value : Surface)
@@ -120,6 +120,13 @@ private def sectionExpr (loc : String) (parts : List Surface)
   if count == 0 then return body
   return .lambda (List.replicate count (.bind ⟨loc, none, false⟩ [])) body
 
+/- Decode UTF-16 units directly into Core's PString representation. -/
+private def decodeUnits (j : Json) (key : String) : Result PString := do
+  let units ← j.getObjValAs? (Array Nat) key
+  if units.any (· > 0xFFFF) then
+    throw s!"{← j.getObjValAs? String "loc"} invalid UTF-16 unit"
+  return ⟨units.map Nat.toUInt16⟩
+
 /-
 JSON AST node → Surface
 
@@ -143,9 +150,7 @@ private partial def decodeNode (j : Json) (asCallee := false) : Result Surface :
     let some d := (← j.getObjValAs? String "den").toNat? | throw s!"{loc} invalid denominator"
     return .rational loc n d (tag == "s-rfrac")
   | "s-str" =>
-    let units ← j.getObjValAs? (Array Nat) "units"
-    if units.any (· > 0xFFFF) then throw s!"{loc} invalid UTF-16 unit"
-    return .str (fromUtf16Units (units.map Nat.toUInt16))
+    return .str (← decodeUnits j "units")
   | "s-bool" => return .bool (← j.getObjValAs? Bool "value")
   | "s-let" | "s-let-bind" => return .binding (← decodePattern (← field "binder")) (← child "value")
   | "s-var" | "s-var-bind" => return .variable_ (← decodeBinder (← field "binder")) (← child "value")
@@ -164,13 +169,13 @@ private partial def decodeNode (j : Json) (asCallee := false) : Result Surface :
         | "s-method-field" => decodeNode f
         | "s-data-field" | "s-mutable-field" => decodeNode (← f.getObjVal? "value")
         | _ => throw s!"{loc} unsupported {kind}"
-      return Member.mk (← f.getObjValAs? String "name") value (kind == "s-mutable-field")
+      return Member.mk (← decodeUnits f "nameUnits") value (kind == "s-mutable-field")
     if tag == "s-obj" then return .object members
     return sectionExpr loc [← child "base"] fun parts =>
       if tag == "s-update" then .update parts.head! members else .extend parts.head! members
   | "s-dot" | "s-get-bang" =>
     let obj ← child "obj"
-    let key ← j.getObjValAs? String "field"
+    let key ← decodeUnits j "fieldUnits"
     if asCallee && tag == "s-dot" then return .field obj key false
     return sectionExpr loc [obj] fun parts => .field parts.head! key (tag == "s-get-bang")
   | "s-rec" | "s-letrec-bind" => return .recursive (← decodeBinder (← field "binder")) (← child "value")
@@ -380,7 +385,7 @@ Remains as such until I implement module support and can reuse equality.arr
 -/
 namespace Tolerance
 
-private def decl (name : String) (variants : List (String × List String)) : AdtDecl :=
+private def decl (name : PString) (variants : List (PString × List PString)) : AdtDecl :=
   { name, variances := [], variants := variants.map fun (tag, fields) =>
       ⟨tag, fields.isEmpty, fields.map (·, .top)⟩ }
 
@@ -494,9 +499,9 @@ Fields of the raw-array constructor
 make: return the supplied raw array
 make0 through make5: construct a raw array from the supplied elements
 -/
-private def arrayMakers : List (String × Expr) :=
+private def arrayMakers : List (PString × Expr) :=
   ("make", .lam [.top] (.bvar 0)) :: (List.range 6).map fun n =>
-    (s!"make{n}", .lam (List.replicate n .top) (.rawArrayLit .top ((List.range n).map Expr.bvar)))
+    (PString.ofString s!"make{n}", .lam (List.replicate n .top) (.rawArrayLit .top ((List.range n).map Expr.bvar)))
 
 private def builtinValue (name : String) : Option Expr := do
   if name == "raw-array" then return .record none arrayMakers
@@ -546,7 +551,7 @@ Write to the existing cells in source order and return the original receiver
 
 Consistent with Static Pyret.
 -/
-private def updateRecord (base : Expr) (fields : List (String × Expr)) : Expr :=
+private def updateRecord (base : Expr) (fields : List (PString × Expr)) : Expr :=
   if fields.isEmpty then base else
     let (names, values) := fields.unzip
     let receiver := Expr.bvar 0
@@ -562,7 +567,8 @@ Check primitive arity during translation using δ_ty following Static Pyret
 Raise a string when no branch matches and no fallback exists following Static Pyret
 Translate left ^ right into right(left); evaluating the callee before the argument following Static Pyret
 Evaluate both arguments to prim-try-catch before entering the protected computation following Static Pyret
-Translate [obj.new-row: ...] into obj.row(...) regardless of the receiver's type following Static Pyret
+Plain-object construction, including [obj.new-row: ...], uses make0 through make5 or make.
+Actual table constructors are deferred to the table milestone.
 -/
 mutual
 partial def translate (ctx : Scope) : Surface → Result Expr
@@ -596,8 +602,6 @@ partial def translate (ctx : Scope) : Surface → Result Expr
     return .setRef (.bvar i) (← translate ctx rhs)
   | .array vs => return .rawArrayLit .top (← vs.mapM (translate ctx))
   | .construct ctor vs => do
-    if let .field obj "new-row" false := ungroup ctor then
-      return .app (.getField (← translate ctx obj) "row") (← vs.mapM (translate ctx))
     if let .name _ "raw-array" := ungroup ctor then
       if ctx.context.globals && (ctx.resolve "raw-array").isNone then
         return ← translate ctx (.array vs)
@@ -657,7 +661,7 @@ partial def translate (ctx : Scope) : Surface → Result Expr
   | .unsupported loc tag => throw s!"{loc} unsupported {tag}"
 
 private partial def translateMembers (ctx : Scope) (fields : List (Member Surface)) :
-    Result (List (String × Expr)) :=
+    Result (List (PString × Expr)) :=
   fields.mapM fun field => do
     let value ← translate ctx field.value
     return (field.name, if field.isMutable then .allocRef .top value else value)
@@ -735,7 +739,7 @@ Explicitly reject a missing main since evalDAG would silently return nothing
 -/
 def evaluate (modules : List ModuleUnit) (leaf : ModuleUnit) : IO UInt32 := do
   let some (body, _) := leaf.main | IO.eprintln "missing main"; return 1
-  IO.println s!"dependencies={modules.length} leaf={leaf.name} main={reprStr body}"
+  IO.println s!"dependencies={modules.length} leaf={leaf.name.toAsciiString?.getD "<non-ASCII>"} main={reprStr body}"
   match evalDAG demoFuel modules leaf with
   | .val store value =>
     IO.println s!"value={reprStr value} store={reprStr store}"

@@ -11,7 +11,7 @@ lean --version
 lake env lean src/Reference.lean
 ```
 
-Expect `f40365fb8424c2fa74d502689b2375a280637776`, Lean 4.36.0 and a
+Expect `ef9169900135bbbb2f6d1285f273db0c6a8ecd44`, Lean 4.36.0 and a
 successful file check. The local upstream files below are relative to
 `pyret-lang/lang`. The reference requires only the parser build and Lean.
 The two typed paths are diagnostic.
@@ -29,10 +29,10 @@ PYRET
 
 Read the last line. Exact 12 means the saved function saw 1 and projecting
 the inherited method saw 2. Start with [Member and Surface](../src/Reference.lean#L32).
-Then read [decodeNode](../src/Reference.lean#L129). It splits the receiver
+Then read [decodeNode](../src/Reference.lean#L136). It splits the receiver
 from the arguments. A section such as `_.m(_)` takes the receiver first.
 
-[translate](../src/Reference.lean#L568) places self outside the argument
+[translate](../src/Reference.lean#L574) places self outside the argument
 lambda. For `method f(s,a,b)`, the body sees a at slot 0, b at 1 and s
 at 2. Projection supplies s. Core extension keeps unmodified fields.
 See `formal/StaticPyret/Semantics.lean` lines 656–708.
@@ -52,7 +52,7 @@ Expect true. Remove the parameter annotation and expect true again.
 applications. No value is rebuilt. Typed Core uses `instFields` for
 specialization, retaining the record identity and binding methods later.
 See `formal/StaticPyret/Eval.lean` lines 167–187. Try the
-[polymorphic method tests](../tests/regression.cjs#L342) next.
+[polymorphic method tests](../tests/regression.cjs#L348) next.
 
 ## 3. Which cell changes?
 
@@ -66,8 +66,8 @@ PYRET
 ```
 
 Expect 11. Dot projects a field. Bang reads the projected cell once, so
-here it returns the original inner cell. [translateMembers](../src/Reference.lean#L659)
-allocates mutable fields. [updateRecord](../src/Reference.lean#L549)
+here it returns the original inner cell. [translateMembers](../src/Reference.lean#L663)
+allocates mutable fields. [updateRecord](../src/Reference.lean#L554)
 evaluates the receiver and all right sides before writing. Try swapping two
 fields, then make the final right side raise. A failed update leaves earlier
 effects of evaluating its operands intact.
@@ -85,11 +85,46 @@ node tests/regression.cjs
 npm_config_offline=true bash corpus/replay.sh
 ```
 
-The longer runs take several minutes. Expect 11 provisional checks,
-345 default checks and 22 cases with zero unexpected outcomes. The
-[recorded differences](../corpus/README.md) include the earlier tolerance,
-Unicode, square-root and caught-message examples. The [agreement report](../corpus/README.md#check-agreement-separately)
-exits 1 for three Lean disagreements. Matching this table
-does not establish universal agreement. These examples use closed
-contexts. Modules, row and key polymorphism and general annotation
-semantics remain outside this review.
+The longer runs take several minutes. The 22 regression corpus inputs remain
+identical to the earlier pin. Re-run the separate strict agreement gate using
+the printed run directory (see [the corpus guide](../corpus/README.md#check-agreement-separately)).
+On the new pin the gate reports 16 checked, 6 excluded, zero incomplete, and
+16 three-way matches (exit 0). The first replay was recorded before changing
+any expectations. It found 21 changed observations; the refreshed expectations
+then matched all 88 observations in the second replay.
+
+Two additional checks use the same built reference and diagnostic compiler:
+
+```sh
+node tests/utf16-packet.cjs
+(cd .build/reference/lang && typed=ready core=ready node ../../../corpus/goal6-probes.cjs)
+```
+
+The packet check confirms distinct lone-surrogate and Plane-16 field keys
+at the private bridge boundary, plus a malformed code-unit control. It does
+not assert new surface syntax. The focused probe suite covers the annotation
+controls, mixed methods/functions, relative tolerance, cycles, constructors,
+UTF-16 operations, caught errors and extreme square roots. The 28 checked
+inputs all agree between Static JS, typed Lean and the independently
+elaborated program. Two controls are rejected by the typed compiler; none
+are incomplete. A separate independent review ran 28 checked probes with
+three-way agreement and two typed exclusions; inputs may overlap, so the
+counts are not additive.
+
+## 5. What changed after the earlier Goal 6 report?
+
+- [Tolerance repair](https://github.com/jpolitz/pyret-lang/commit/a772522bc2eba4a4408529d970a927e02b91897a): no local type-directed branch;
+  the existing temporary general driver uses the repaired Core equality step.
+- [Plain-object construction](https://github.com/jpolitz/pyret-lang/commit/05d5d9264a9f768db2b8b3351116f54e774ebf94): the reference no longer special-cases
+  `new-row` keys. The existing maker protocol evaluates the constructor once.
+  Real table receivers remain deferred to the table goal.
+- [Canonical caught errors](https://github.com/jpolitz/pyret-lang/commit/5f8f8a26cecf3cee83c79d3e5bae64ea15e74944): the reference already passed the Core
+  payload through. Canonical tags replace the old JavaScript-specific messages.
+- [UTF-16 and scaled numeric operations](https://github.com/jpolitz/pyret-lang/commit/ef9169900135bbbb2f6d1285f273db0c6a8ecd44): the reference uses native
+  `PString` for literals and field keys, converting the parser's UTF-16 arrays
+  directly, and retains exact rough-number bits in the corpus report.
+
+Core and the typed compiler were not modified. These finite observations are
+not a theorem of contextual equivalence. General equality fast-path agreement,
+modules, actual tables, row and key polymorphism, custom ADT equality hooks,
+and general annotation semantics remain separate future work.

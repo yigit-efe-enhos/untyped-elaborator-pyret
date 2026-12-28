@@ -10,6 +10,11 @@ function fail(message) {
   process.exit(1);
 }
 
+// JavaScript strings are sequences of UTF-16 code units, including lone surrogates.
+function units(s) {
+  return Array.from({ length: s.length }, (_, i) => s.charCodeAt(i));
+}
+
 function number(n) {
   if (jsnums.isExact(n))
     return { num: String(jsnums.numerator(n)), den: String(jsnums.denominator(n)) };
@@ -38,7 +43,7 @@ function encode(n) {
       return { ...node, num: String(n.num), den: String(n.den) };
     case "s-bool": return { ...node, value: n.b };
     case "s-str":
-      return { ...node, units: Array.from({ length: n.s.length }, (_, i) => n.s.charCodeAt(i)) };
+      return { ...node, units: units(n.s) };
     case "s-tuple-bind":
       return { ...node, fields: n.fields.map(encode), alias: n.asName && encode(n.asName) };
     case "s-bind":
@@ -54,7 +59,9 @@ function encode(n) {
       return n.params.every(simpleAnn) ? encode(n.expr) : node;
     case "s-lam": case "s-fun": case "s-method": case "s-method-field":
       if (!simpleAnn(n.ann) || n._check) return { ...node, tag: "annotated or checked function" };
-      return { ...node, name: n.name, args: n.args.map(encode), body: encode(n.body) };
+      return { ...node,
+        ...(node.tag === "s-method-field" ? { nameUnits: units(n.name) } : { name: n.name }),
+        args: n.args.map(encode), body: encode(n.body) };
     case "s-id": return { ...node, name: n.id.toname() };
     case "s-assign": return { ...node, name: n.id.toname(), value: encode(n.value) };
     case "s-array": return { ...node, values: n.values.map(encode) };
@@ -67,8 +74,8 @@ function encode(n) {
     case "s-mutable-field":
       if (!simpleAnn(n.ann)) return { ...node, tag: "annotated mutable field" };
       // fall through
-    case "s-data-field": return { ...node, name: n.name, value: encode(n.value) };
-    case "s-get-bang": case "s-dot": return { ...node, obj: encode(n.obj), field: n.field };
+    case "s-data-field": return { ...node, nameUnits: units(n.name), value: encode(n.value) };
+    case "s-get-bang": case "s-dot": return { ...node, obj: encode(n.obj), fieldUnits: units(n.field) };
     case "s-app": return { ...node, callee: encode(n._fun), args: n.args.map(encode) };
     case "s-op": return { ...node, op: n.op, left: encode(n.left), right: encode(n.right) };
     case "s-paren": return { ...node, expr: encode(n.expr) };

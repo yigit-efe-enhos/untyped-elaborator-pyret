@@ -25,7 +25,7 @@ printf '%s\n' 'roughly-equal(1, 1.0000001)' | node src/run.cjs --no-prelude
 Expect exact 7/1, false and true respectively. Each run prints a Core main
 followed by a value and store. A failed run exits nonzero.
 
-Setup fetches [pyret-lang at f40365fb](https://github.com/jpolitz/pyret-lang/tree/f40365fb8424c2fa74d502689b2375a280637776)
+Setup fetches [pyret-lang at ef916990](https://github.com/jpolitz/pyret-lang/tree/ef9169900135bbbb2f6d1285f273db0c6a8ecd44)
 into `pyret-lang/`. The build exports its `lang` tree into `.build/reference/`,
 installs locked npm dependencies and builds the parsers and Lean modules.
 Allow network access for GitHub, npm and any Elan toolchain download.
@@ -109,9 +109,8 @@ A final top-level binding yields `nothing`.
   duplicate names. Lambda-only recursive groups use Core `letrec`. Other
   recursive groups allocate private slots, then initialize them once in
   source order. An early read raises `uninitialized` for both `rec` and
-  `letrec`. For a caught early read of `x`, Static Pyret’s JavaScript backend supplies the message
-  `Uninitialized identifier: x`. Both Lean paths receive `uninitialized`
-  as the payload because Core does not carry the identifier.
+  `letrec`. All three Static paths supply the tag `uninitialized` as the
+  caught runtime-error payload; the editor can still present richer diagnostics.
 - Tuple patterns in bindings and parameters project from one shared value.
   Nested patterns, `as` and discarded fields work. Missing projections get
   stuck. Extra tuple fields go unchecked by the untyped translation.
@@ -156,9 +155,8 @@ end, lam(tag, payload): raw-array-get(a, 0) end)
 - In either context, `include builtin-prims` enables direct calls to
   `prim-try-catch(thunk, handler)`. Both arguments evaluate once in order before
   the protected thunk call. A handler receives the error tag and payload and sees
-  preceding writes. With no explicit payload, Lean Core supplies the error tag.
-  Static Pyret’s JavaScript backend can supply a longer message. The
-  [caught-payload example](corpus/README.md#caught-errors) measures the difference.
+  preceding writes. With no explicit payload, both backends now supply the
+  canonical error tag. See [caught-payload](corpus/README.md#caught-errors).
 
 ## Objects and methods
 
@@ -173,8 +171,10 @@ The result is 12. Projecting a method binds its receiver. Extending a record
 creates a fresh record and preserves unmodified methods for later binding.
 A saved function keeps its original receiver. Ordinary function fields also
 keep their lexical environment. Constructor syntax uses the same field
-lookup. Static Pyret treats `[r.new-row: a]` specially as `r.row(a)`, even
-on an ordinary object. Infix arithmetic and ordering remain numeric.
+lookup. On a plain object, `[r.new-row: a]` uses the actual `new-row`
+constructor field and its maker methods. Only Static's table lowering
+special-cases a table receiver; tables remain outside Goal 6. Infix arithmetic
+and ordering remain numeric.
 A method named `_plus` is callable explicitly.
 
 - `o = {ref x: 1}` allocates a cell. `o.x` returns that cell. An extension
@@ -207,12 +207,13 @@ substitution. Numeric-only comparators, ordinary equality and identity
 retain the native operations for this subset. Custom equality hooks remain
 outside the supported language.
 
-Static Pyret can specialize a comparison using inferred types. The two lowerings
-can give different results on accepted programs. For example,
-`within-rel(2)({1;0}, {10;1})` returns `false` in Untyped elaborated and Static Pyret,
-while Typed Lean raises division by zero. Storing the comparator first gives
-`false` on all three paths. See the [comparison cases](corpus/README.md#structural-comparisons)
-for a second difference involving functions and the limits of this approach.
+Static Pyret can specialize a comparison using inferred types. The revised
+Core short-circuits mismatches consistently and uses Boolean rather than
+numeric mismatch sentinels. Both the direct and stored forms of
+`within-rel(2)({1;0}, {10;1})` now return false on all three Static paths,
+as do both annotation-only mixed-function controls. See the
+[comparison cases](corpus/README.md#structural-comparisons). This is
+observational evidence, not a proof of equivalence between the two lowerings.
 
 ## Compare execution paths
 
@@ -233,9 +234,12 @@ exits zero. The provisional group records current builtin names and aliases,
 no-match errors, tuple bounds and equality behavior. These finite checks do
 not prove agreement with the typed compiler or JavaScript backends.
 
-Two known limitations of the shared Lean Core are a collision between U+10D800
-and a lone UTF-16 high surrogate, and a zero result for
-`num-sqrt(2 / num-expt(10, 620))`. Both affect the typed and untyped Lean paths.
+Core represents strings and field names with UTF-16 code units. The bridge
+passes the parser's code units directly into `PString`, preserving both
+surrogate pairs and lone surrogates. The earlier Unicode collision and
+subnormal square-root discrepancies are resolved on the updated pin.
+The comparison corpus's square-root result records the exact binary64 bits
+in the three Static lanes.
 
 [The surface inventory](docs/surface-coverage.csv) is a historical source audit of
 [the earlier c8f1ea56 revision](https://github.com/jpolitz/pyret-lang/tree/c8f1ea5645944ced58d354e6f386204083bf15db/lang).

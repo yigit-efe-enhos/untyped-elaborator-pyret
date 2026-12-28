@@ -47,4 +47,4 @@ console.log({ checked, excluded, incomplete, threeWayMatches: same });
 console.log("Typed Lean differs from untyped", coreDiff.length, ...coreDiff);
 console.log("Both typed paths agree and differ from untyped", bothDiff.length, ...bothDiff);
 console.log("Static JS differs from typed Lean", backendDiff.length, ...backendDiff);
-process.exitCode = incomplete || !checked ? 2 : coreDiff.length ? 1 : 0;
+process.exitCode = incomplete || !checked ? 2 : same !== checked ? 1 : 0;

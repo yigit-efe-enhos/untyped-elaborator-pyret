@@ -7,7 +7,6 @@ const lanes = ["Ordinary JS", "Static Pyret",
   "Typed Lean", "Untyped elaborated"];
 const fuel = 10000;
 const outputDir = process.env.PYRET_CORPUS_OUTPUT_DIR ?? "comparison";
-const dir = fs.mkdtempSync(outputDir + "/run-");
 const serialize = data => JSON.stringify(data, (_, v) => typeof v === "bigint" ? String(v) : v, 2);
 
 function node(args, input, env = process.env) {
@@ -18,7 +17,7 @@ function node(args, input, env = process.env) {
   return { status: res.status, stdout: res.stdout, stderr: res.stderr };
 }
 
-function ordinary(test, raw) {
+function ordinary(test, raw, dir) {
   if (process.env.ordinary !== "ready") return "unavailable:ordinary-build";
   const source = dir + "/" + test.id + ".arr";
   const output = dir + "/program.jarr";
@@ -54,10 +53,12 @@ function untypedElaborator(source, raw) {
   const r = raw.reference = node(["../../../src/run.cjs", "--no-prelude"], source);
   if (r.status === 0) {
     const value = r.stdout.split("\nvalue=")[1]?.split(" store=")[0] ?? "";
-    const n = value.match(/NumVal\.exact (\d+) 1\)\)$/);
+    const n = value.match(/NumVal\.exact (?:\((-\d+)\)|(\d+)) (\d+)\)\)$/);
     const b = value.match(/Lit\.bool (true|false)\)$/);
-    if (n || b) return "value:" + (n ?? b)[1];
-    if (/NumVal\.rough 0\)\)$/.test(value)) return "value:~0";
+    if (n) return exactOutcome(n[1] ?? n[2], n[3]);
+    if (b) return "value:" + b[1];
+    const rough = value.match(/NumVal\.rough (\d+)\)\)$/);
+    if (rough) return roughOutcome(rough[1]);
     return "unknown:untyped-elaborator-value";
   }
   if (/^translation: .*wrong arity/.test(r.stderr)) return "translation:arity";
@@ -70,13 +71,22 @@ function untypedElaborator(source, raw) {
   return "unknown:untyped-elaborator-error";
 }
 
+function exactOutcome(num, den) {
+  return "value:" + num + (String(den) === "1" ? "" : "/" + den);
+}
+
+// Decimal binary64 bits provide a lossless comparison, unlike rounded display strings.
+function roughOutcome(bits) {
+  return "value:rough-bits:" + bits;
+}
+
 function outcome(o) {
   if (o.status === "dyn-err") return "runtime:" + o.err;
   if (o.status !== "val") return "unknown:" + o.status;
   const { kind, val } = o.value;
   if (kind === "bool") return "value:" + val;
-  if (kind === "num" && val.tag === "exact" && val.den === 1n) return "value:" + val.num;
-  if (kind === "num" && val.tag === "rough" && val.bits === 0n) return "value:~0";
+  if (kind === "num" && val.tag === "exact") return exactOutcome(val.num, val.den);
+  if (kind === "num" && val.tag === "rough") return roughOutcome(val.bits);
   return "unknown:typed-value";
 }
 
@@ -121,6 +131,7 @@ async function typed(source, raw) {
 }
 
 async function main() {
+  const dir = fs.mkdtempSync(outputDir + "/run-");
   const table = [
     "# Observed outcomes", "",
     "Run with `bash corpus/replay.sh` on the [pinned build](README.md#replay).",
@@ -133,7 +144,7 @@ async function main() {
     const source = test.header + test.declarations + test.expression;
     const raw = {};
     const results = [
-      await observe(raw, "ordinary", () => ordinary(test, raw)),
+      await observe(raw, "ordinary", () => ordinary(test, raw, dir)),
       ...await typed(source, raw),
       await observe(raw, "reference", () => untypedElaborator(source, raw)),
     ];
@@ -152,4 +163,5 @@ async function main() {
   if (changes) process.exitCode = 1;
 }
 
-main().catch(e => { console.error(e); process.exitCode = 1; });
+module.exports = { typed, untypedElaborator, observe, serialize };
+if (require.main === module) main().catch(e => { console.error(e); process.exitCode = 1; });

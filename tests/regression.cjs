@@ -3,6 +3,12 @@ const { spawnSync } = require("node:child_process");
 
 const header = "dependencies=0 leaf=interactions main=";
 const lit = value => "StaticPyret.Expr.lit (StaticPyret.Lit." + value + ")";
+function str(s) {
+  const units = Array.from({ length: s.length }, (_, i) => s.charCodeAt(i));
+  const part = "StaticPyret.Lit.str { units := #[" + units.join(", ") + "] }";
+  const oneLine = "StaticPyret.Expr.lit (" + part + ")";
+  return oneLine.length <= 80 ? oneLine : "StaticPyret.Expr.lit\n  (" + part + ")";
+}
 const num = n => lit("num (StaticPyret.NumVal." + n + ")");
 const exact = (n, d = 1) => num("exact " + n + " " + d);
 const bool = b => lit("bool " + b);
@@ -89,7 +95,7 @@ function calls() {
   accepts("(lam(x): x <=> x end)({1;2})", bool(true));
   accepts("within-abs(1)(2, 3)", bool(true));
   accepts("make = num-within-abs\nmake(1)(2, 4)", bool(false));
-  fails("f = within(-1)\n42", "domainError");
+  fails("f = within(-1)\n42", "negativeTolerance");
   rejects("x = 1\nlam(x): x end", /translation: .*shadowing x/);
   rejects("not = lam(x): x end\nnot(1)", /translation: .*shadowing not/);
   rejects("f = lam(): f() end\nf()", /translation: .*unsupported call f/);
@@ -278,8 +284,8 @@ function effects() {
   returns("var n = 0\nfun tick() block:\n  n := n + 1\n  n\nend\nf = _.make2(_,tick())\n_ = f(raw-array,7)\n_ = f(raw-array,8)\nn", exact(2));
   returns("raw-array <=> raw-array", bool(false));
   fails("raw-array-get([raw-array: 0], -1)", "indexOutOfBounds");
-  fails("raw-array-get([raw-array: 0], ~0)", "domainError");
-  fails("raw-array-of(0, 1/2)", "domainError");
+  fails("raw-array-get([raw-array: 0], ~0)", "nonInteger");
+  fails("raw-array-of(0, 1/2)", "nonInteger");
   fails('raw-array-set([raw-array: 0], 9, raise("value"))', "userRaise");
   fails('raw-array-of(1 / 0, raise("count"))');
   rejects("use static empty-context\n[raw-array: 1]", /unsupported name raw-array/);
@@ -304,10 +310,10 @@ function effects() {
   returns(inc + array + "prim-try-catch(lam(): raise(a) end, lam(t,p): identical(p, a) end)", bool(true));
   rejects(inc + "block: var x = prim-try-catch(lam(): x end, lam(t,p): 5 end)\nx end", /unsupported name x/);
   returns(inc + "prim-try-catch(lam(): letrec x = x: x end end, lam(t,p): p end)",
-    lit('str "uninitialized"'));
+    str("uninitialized"));
   for (const header of ["", "use static empty-context\n"]) {
     returns(header + inc + "prim-try-catch(lam(): letrec x = x: x end end, lam(t,p): t end)",
-      lit('str "uninitialized"'));
+      str("uninitialized"));
     returns(header + inc + "letrec x = prim-try-catch(lam(): y end, lam(t,p): 5 end), y = 2: x + y end", exact(7));
   }
   returns(inc + trace + "fun thunk() block:\n  _ = mark(1)\n  lam() block:\n    _ = mark(3)\n" +
@@ -338,7 +344,9 @@ function objects() {
   accepts('include builtin-prims\nhas-field({}, "x")', bool(false));
 
   accepts(obj + "fun keep(v :: {x :: Number, readX :: ( -> Number)}): v end\nkeep(o).{x: 2}.readX()", exact(2));
-  accepts("r = {x: 7, method row(self, a): a + self.x end}\n[r.new-row: 4]", exact(11));
+  // The previous unconditional new-row rewrite was a bug; a plain object needs an actual constructor field.
+  fails("r = {x: 7, method row(self, a): a + self.x end}\n[r.new-row: 4]", "stuck");
+  accepts("r = {new-row: {make1: lam(a): a + 7 end}, method row(self, a): 42 end}\n[r.new-row: 4]", exact(11));
   // A monomorphic view preserves object identity and unbound methods.
   const identity = "o = { id: lam<A>(x :: A) -> A: x end }\n";
   accepts(identity + "fun keep(v): v end\nidentical(o, keep(o))", bool(true));
@@ -437,17 +445,17 @@ function regression() {
   accepts("9007199254740993/2", exact("9007199254740993", 2));
   accepts("~1", num("rough 4607182418800017408"));
   accepts("~1/2", num("rough 4602678819172646912"));
-  accepts('"π"', lit('str "π"'));
+  accepts('"π"', str("π"));
   accepts("nothing", lit("nothing"));
 
   // Keep literal Pyret escapes intact until the parser sees them.
   accepts('"\\uD800" == "\\uFFFD"', bool(false));
   accepts('"\\uDC00" == "\\uFFFD"', bool(false));
   accepts('"\\uD800" == "\\uDC00"', bool(false));
-  accepts('"\\uFFFD"', lit('str "\uFFFD"'));
-  accepts('"\\uD83D\\uDE00"', lit('str "😀"'));
-  accepts('"😀"', lit('str "😀"'));
-  accepts('"A\\uD800B"', lit('str "A\u{10D800}B"'));
+  accepts('"\\uFFFD"', str("\uFFFD"));
+  accepts('"\\uD83D\\uDE00"', str("😀"));
+  accepts('"😀"', str("😀"));
+  accepts('"A\\uD800B"', str("A\uD800B"));
 
   // Parentheses preserve a direct name. A user block remains a computed target.
   accepts("not(true)", bool(false));
@@ -540,9 +548,9 @@ function provisional() {
 
   // Builtin selection and aliases
   rejects("num-add(1, 2)", /^translation: .*unsupported call/);
-  accepts('string-append("a", "b")', lit('str "ab"'));
+  accepts('string-append("a", "b")', str("ab"));
   accepts("not(is-nothing(num-abs(-3)))", bool(true));
-  accepts('string-toupper("a")', lit('str "A"'));
+  accepts('string-toupper("a")', str("A"));
 
   // No match currently raises. Out-of-bounds projection gets stuck.
   fails("ask: | false then: 1 end", "userRaise");
