@@ -4,7 +4,7 @@ This untyped elaborator written in Lean translates a subset of Static Pyret expr
 Core and runs them with Static Pyret’s evaluator. It lets you inspect the generated
 Core expression and its result without running type inference or `checkDAG`.
 
-[Review objects and methods offline](docs/goal6-review.md) with an existing build.
+[Review objects and methods offline](docs/objects-and-methods.md) with an existing build.
 
 ## Build and run
 
@@ -173,7 +173,7 @@ A saved function keeps its original receiver. Ordinary function fields also
 keep their lexical environment. Constructor syntax uses the same field
 lookup. On a plain object, `[r.new-row: a]` uses the actual `new-row`
 constructor field and its maker methods. Only Static's table lowering
-special-cases a table receiver; tables remain outside Goal 6. Infix arithmetic
+special-cases a table receiver; tables remain outside this subset. Infix arithmetic
 and ordering remain numeric.
 A method named `_plus` is callable explicitly.
 
@@ -193,7 +193,7 @@ A method named `_plus` is callable explicitly.
   available for binding on projection. Names, Any, tuples, type applications,
   arrows and record fields are accepted as simple signatures. The bridge
   can erase a record's row tail without interpreting it. This provides no
-  general row or key semantics. Checks, custom equality hooks, row indexing
+  general row or key semantics. Checks, row indexing
   and general module loading remain outside this subset.
 
 ## Structural comparisons
@@ -203,9 +203,8 @@ order and stop at the first unequal pair. When Core requests cycle tracking,
 the traversal uses `identical` on both operands to recognize a pair already
 on the current path. A later mismatch can settle an earlier unknown comparison.
 The internal variant declarations supply the field counts Core needs for
-substitution. Numeric-only comparators, ordinary equality and identity
-retain the native operations for this subset. Custom equality hooks remain
-outside the supported language.
+substitution. Numeric-only comparators and identity
+retain the native operations for this subset.
 
 Static Pyret can specialize a comparison using inferred types. The revised
 Core short-circuits mismatches consistently and uses Boolean rather than
@@ -218,7 +217,7 @@ Equivalence of the two lowerings remains unproved.
 ## Compare execution paths
 
 [Run the comparison corpus](corpus/README.md) with `bash corpus/replay.sh`.
-The [observed results](corpus/observed.md) cover 14 differences. The same
+The [observed results](corpus/observed.md) cover 19 cases. The same
 command runs [eight four-way regressions](tests/four-way.cjs) in a separate
 report. Run the [independent agreement check](corpus/README.md#check-agreement-separately)
 on the printed directory to compare the implementations.

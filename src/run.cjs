@@ -30,9 +30,17 @@ function simpleAnn(a) {
     case "a-tuple": return a.fields.every(simpleAnn);
     case "a-app": return simpleAnn(a.ann) && a.args.every(simpleAnn);
     case "a-arrow": return a.args.every(simpleAnn) && simpleAnn(a.ret);
+    case "a-arrow-argnames":
+      return a.args.every(f => f.$name === "a-field" && simpleAnn(f.ann)) && simpleAnn(a.ret);
     case "a-record": return a.fields.every(f => f.$name === "a-field" && simpleAnn(f.ann));
     default: return false;
   }
+}
+
+function nominalHead(a) {
+  if (!simpleAnn(a)) return;
+  while (a.$name === "a-app") a = a.ann;
+  if (a.$name === "a-name") return a.id.toname();
 }
 
 function encode(n) {
@@ -62,6 +70,31 @@ function encode(n) {
       return { ...node,
         ...(node.tag === "s-method-field" ? { nameUnits: units(n.name) } : { name: n.name }),
         args: n.args.map(encode), body: encode(n.body) };
+    case "s-type": {
+      const target = nominalHead(n.ann);
+      if (!target || n.params.some(p => p.toname() === target))
+        return { ...node, tag: "type alias" };
+      return { ...node, name: n.name.toname(), target, arity: n.params.length };
+    }
+    case "s-data":
+      if (n.mixins.length || n._check) return { ...node, tag: "derived or checked data" };
+      return { ...node, name: n.name, arity: n.params.length,
+        variants: n.variants.map(encode), sharedMembers: n.sharedMembers.map(encode) };
+    case "s-variant": case "s-singleton-variant":
+      return { ...node, name: n.name, members: (n.members ?? []).map(encode),
+        withMembers: n.withMembers.map(encode) };
+    case "s-variant-member":
+      return { ...node, ref: n.memberType.$name === "s-mutable", binder: encode(n.bind) };
+    case "s-cases": case "s-cases-else": {
+      const name = nominalHead(n.typ);
+      if (!name) return { ...node, tag: "cases annotation" };
+      return { ...node, name, value: encode(n.val),
+        branches: n.branches.map(encode), fallback: n._else && encode(n._else) };
+    }
+    case "s-cases-branch": case "s-singleton-cases-branch":
+      return { ...node, name: n.name, args: (n.args ?? []).map(encode), body: encode(n.body) };
+    case "s-cases-bind":
+      return { ...node, ref: n.fieldType.$name === "s-cases-bind-ref", binder: encode(n.bind) };
     case "s-id": return { ...node, name: n.id.toname() };
     case "s-assign": return { ...node, name: n.id.toname(), value: encode(n.value) };
     case "s-array": return { ...node, values: n.values.map(encode) };

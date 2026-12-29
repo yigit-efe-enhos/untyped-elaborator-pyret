@@ -34,6 +34,8 @@ function ordinary(test, raw, dir) {
     if (c.stderr.includes("NYI(desugar-member): s-mutable-field(")) return "compile:mutable-field-nyi";
     if (/The identifier .* is unbound/.test(c.stderr)) return "resolve:unbound";
     if (/expects the name .* to refer to a variable definition/.test(c.stderr)) return "resolve:immutable";
+    if (/You may only define .*data declaration.* at the top-level|A variant may not be matched more than once/.test(c.stderr))
+      return "compile:well-formed";
     return "unavailable:compiler-failure";
   }
   const r = raw.run = node([output], undefined, {
@@ -43,26 +45,45 @@ function ordinary(test, raw, dir) {
     const match = r.stdout.match(/^(.+)The program didn't define any tests\.\n?$/);
     return match ? "value:" + match[1] : "unknown:stdout";
   }
+  if (/The left side was not a defined convenience constructor/.test(r.stderr))
+    return "runtime:undefined-convenience-constructor";
   if (/division by zero/.test(r.stderr)) return "runtime:div-by-zero";
   if (/roughnum overflow/.test(r.stderr)) return "runtime:overflow";
   if (/being used before .*initialized/.test(r.stderr)) return "runtime:uninitialized";
+  if (/did not have a field named|does not exist in the object/.test(r.stderr)) return "runtime:field-not-found";
+  if (/Cases on ref field needs to use ref|Cannot use ref in cases/.test(r.stderr)) return "runtime:ref-pattern";
+  if (/Cannot update ref field/.test(r.stderr)) return "runtime:update-ref";
+  if (/Patterns should have exactly the same number of field bindings/.test(r.stderr)) return "runtime:pattern-arity";
+  if (/Attempted to compare two incomparable values/.test(r.stderr)) return "runtime:equality-failure";
+  if (/Expected to get .* arguments when calling the function/.test(r.stderr)) return "runtime:arity";
   return "unknown:ordinary-error";
 }
 
 function untypedElaborator(source, raw) {
   const r = raw.reference = node(["../../../src/run.cjs", "--no-prelude"], source);
+  return referenceOutcome(r);
+}
+
+function referenceOutcome(r) {
   if (r.status === 0) {
     const value = r.stdout.split("\nvalue=")[1]?.split(" store=")[0] ?? "";
-    const n = value.match(/NumVal\.exact (?:\((-\d+)\)|(\d+)) (\d+)\)\)$/);
-    const b = value.match(/Lit\.bool (true|false)\)$/);
+    const scalar = value.replace(/\s+/g, " ").match(/^StaticPyret\.Expr\.lit \(StaticPyret\.Lit\.(.+)\)$/)?.[1] ?? "";
+    const n = scalar.match(/^num \(StaticPyret\.NumVal\.exact (?:\((-\d+)\)|(\d+)) (\d+)\)$/);
+    const b = scalar.match(/^bool (true|false)$/);
     if (n) return exactOutcome(n[1] ?? n[2], n[3]);
     if (b) return "value:" + b[1];
-    const rough = value.match(/NumVal\.rough (\d+)\)\)$/);
+    const rough = scalar.match(/^num \(StaticPyret\.NumVal\.rough (\d+)\)$/);
     if (rough) return roughOutcome(rough[1]);
+    const pair = value.replace(/\s+/g, " ").match(
+      /^StaticPyret\.Expr\.tuple \(some \d+\) \[StaticPyret\.Expr\.lit \(StaticPyret\.Lit\.num \(StaticPyret\.NumVal\.exact (\d+|\(-\d+\)) 1\)\), StaticPyret\.Expr\.lit \(StaticPyret\.Lit\.num \(StaticPyret\.NumVal\.exact (\d+|\(-\d+\)) 1\)\)\]$/);
+    if (pair) return "value:{" + pair.slice(1).map(n => n.replace(/[()]/g, "")).join("; ") + "}";
+    if (/^StaticPyret\.Expr\.adtCtor\s/.test(value)) return "uncompared:adt";
     return "unknown:untyped-elaborator-value";
   }
   if (/^translation: .*wrong arity/.test(r.stderr)) return "translation:arity";
   if (/^translation: .*unsupported name x$/.test(r.stderr.trim())) return "translation:unbound";
+  const rejection = r.stderr.match(/^(translation|parse|well-formed|context): (.+)/);
+  if (rejection) return "translation:" + rejection[1] + " " + rejection[2];
   if (r.stdout.startsWith("dependencies=")) {
     if (r.stderr.trim() === "stuck") return "runtime:stuck";
     const err = r.stderr.match(/^runtime error: StaticPyret\.DynErr\.(\w+)/);
@@ -87,6 +108,9 @@ function outcome(o) {
   if (kind === "bool") return "value:" + val;
   if (kind === "num" && val.tag === "exact") return exactOutcome(val.num, val.den);
   if (kind === "num" && val.tag === "rough") return roughOutcome(val.bits);
+  if (kind === "tuple" && o.value.elems.length === 2 &&
+      o.value.elems.every(x => x.kind === "num" && x.val.tag === "exact" && String(x.val.den) === "1"))
+    return "value:{" + o.value.elems.map(x => x.val.num).join("; ") + "}";
   return "unknown:typed-value";
 }
 
@@ -132,6 +156,7 @@ async function typed(source, raw) {
 
 async function main() {
   const cases = selectCases(process.argv.slice(2));
+  const probes = process.argv[2] === "--shadow-probes";
   const dir = fs.mkdtempSync(outputDir + "/run-");
   const tables = new Map();
   let changes = 0;
@@ -145,7 +170,7 @@ async function main() {
     ];
     fs.writeFileSync(dir + "/" + test.id + ".json", serialize({ test, lanes, results, raw }));
     const context = test.header ? "empty" : "global";
-    const report = fourWay.has(test.id) ? "regressions" : "observed";
+    const report = probes ? "shadow-probes" : fourWay.has(test.id) ? "regressions" : "observed";
     if (!tables.has(report)) tables.set(report, []);
     // Raw results retain the shared compiler diagnostic in both typed slots.
     const displayed = results.slice();
@@ -159,7 +184,7 @@ async function main() {
     });
   }
   for (const [report, rows] of tables) {
-    const title = report === "observed" ? "# Disagreement corpus" : "# Four-way regressions";
+    const title = probes ? "# Recursive shadowing probes" : report === "observed" ? "# Disagreement corpus" : "# Four-way regressions";
     const lines = [title, "", "| Case | Context | " + lanes.join(" | ") + " |",
       "|---|---|---|---|---|---|", ...rows];
     fs.writeFileSync(dir + "/" + report + ".md", lines.join("\n") + "\n");
@@ -169,5 +194,5 @@ async function main() {
   if (changes) process.exitCode = 1;
 }
 
-module.exports = { typed, untypedElaborator, observe, serialize };
+module.exports = { ordinary, typed, outcome, referenceOutcome, untypedElaborator, observe, serialize };
 if (require.main === module) main().catch(e => { console.error(e); process.exitCode = 1; });

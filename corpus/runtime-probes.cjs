@@ -60,7 +60,7 @@ add("sqrt-underflow", "num-sqrt(2 / num-expt(10,700))", "value:rough-bits:0");
 add("sqrt-overflow-tag", 'include builtin-prims\nprim-try-catch(lam(): num-to-string(num-sqrt(2 * num-expt(10,700))) end, lam(t,p): t end) == "roughnum-overflow"', "value:true");
 
 async function main() {
-  const dir = fs.mkdtempSync("comparison/goal6-probes-");
+  const dir = fs.mkdtempSync("comparison/runtime-probes-");
   let checked = 0, excluded = 0, same = 0, mismatch = 0, incomplete = 0, unexpected = 0;
   for (const test of probes) {
     const raw = {};

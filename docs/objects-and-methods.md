@@ -1,4 +1,4 @@
-# Goal 6 • review with a prepared checkout
+# Objects and methods • review with a prepared checkout
 
 Keep the existing `pyret-lang`, `.build/reference` and `.lake` directories in
 place. Open this repository's root folder in VS Code. The setup scripts
@@ -92,10 +92,10 @@ valid plain-object constructor test added and the buggy previous example
 retained as a stuck control. Canonical upstream error tags were updated in
 three assertions (two non-integer cases and one negative tolerance).
 The default replay retains all 22 inputs and 88 recorded outcomes from
-`27780a21`. It writes separate tables for [14 differences](../corpus/observed.md)
+`27780a21`. It writes separate tables for [19 cases](../corpus/observed.md)
 and [eight four-way regressions](../tests/four-way.cjs). Run the
 [independent agreement check](../corpus/README.md#check-agreement-separately)
-on the printed directory. At this pin it reports 16 checked, 6 excluded,
+on the printed directory. At this pin it reports 20 checked, 7 excluded,
 zero incomplete, 16 three-way matches and 8 four-way regression matches.
 The original comparison with the earlier pin found 21 changed observations
 before updating expectations.
@@ -104,7 +104,7 @@ Two additional checks use the same built reference and diagnostic compiler:
 
 ```sh
 node tests/utf16-packet.cjs
-(cd .build/reference/lang && typed=ready core=ready node ../../../corpus/goal6-probes.cjs)
+(cd .build/reference/lang && typed=ready core=ready node ../../../corpus/runtime-probes.cjs)
 ```
 
 The packet check confirms distinct lone-surrogate and Plane-16 field keys
@@ -118,7 +118,7 @@ are incomplete. A separate independent review ran 28 checked probes with
 three-way agreement and two typed exclusions; inputs may overlap, so the
 counts are not additive.
 
-## 5. What changed after the earlier Goal 6 report?
+## 5. What changed after the earlier report?
 
 - [Tolerance repair](https://github.com/jpolitz/pyret-lang/commit/a772522bc2eba4a4408529d970a927e02b91897a): no local type-directed branch;
   the existing temporary general driver uses the repaired Core equality step.
@@ -135,5 +135,5 @@ Native Lean and generated Static JS were tested; the separate WASM build was
 not run because Emscripten is not available on this machine.
 Core and the typed compiler were not modified. These finite observations are
 not a theorem of contextual equivalence. General equality fast-path agreement,
-modules, actual tables, row and key polymorphism, custom ADT equality hooks,
+modules, actual tables, row and key polymorphism,
 and general annotation semantics remain separate future work.

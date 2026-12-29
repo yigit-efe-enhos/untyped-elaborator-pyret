@@ -1,6 +1,6 @@
 [Observed results](observed.md) $\cdot$ [Source and expectations](cases.cjs) $\cdot$ [Replay](#replay)
 
-These 14 examples differ in a value, error or program acceptance at
+These 19 examples differ in a value, error or program acceptance at
 [ef916990](https://github.com/jpolitz/pyret-lang/commit/ef9169900135bbbb2f6d1285f273db0c6a8ecd44).
 The [eight examples with four matching results](../tests/four-way.cjs)
 run separately from this table. The default replay runs both sets.
@@ -185,6 +185,21 @@ The [agreement check](#check-agreement-separately) ignores these assessments.
 
   **Expected behaviour (Static type check).**
 
+### Recursive shadowing
+
+**Open Static Pyret binding bug at `ef916990`.** An explicit `rec shadow` should
+select the new binding. In the checked examples Static Pyret writes one slot
+and reads another.
+[Source](cases.cjs) · [Observed results](observed.md)
+
+| Witness | Binding |
+|---|---|
+| rec-shadow-function | Top-level function |
+| rec-shadow-singleton | Datatype singleton |
+| rec-shadow-self-read | Read before initialization |
+| rec-shadow-nested | Local function in a block. Core rejects `set-ref on non-ref type` |
+| rec-shadow-mutual | One member of a mutually recursive pair |
+
 ## Replay
 
 Install the [build prerequisites](../README.md#build-and-run), then run
@@ -199,7 +214,7 @@ and installs its dependencies. Reuse only a complete build at that revision.
 The script builds the unpatched typed compiler separately so the untyped
 elaborator’s parser keeps its tuple receiver patch.
 
-The [runner](run.cjs) checks all 88 recorded outcomes against [14 corpus
+The [runner](run.cjs) checks all 108 recorded outcomes against [19 corpus
 cases](cases.cjs) and [eight regressions](../tests/four-way.cjs). It exits
 nonzero on any difference, including a change affecting every path equally.
 It checks values and error categories. The caught-payload example measures
@@ -221,16 +236,20 @@ node corpus/agreement.cjs .build/reference/lang/comparison/run-XXXXXX
 
 This check ignores expected values. It compares Static JS, typed Lean and
 Untyped elaborated after a successful Core check. Only the six named type
-errors above are excluded. For the eight regressions it also compares
+errors above and the Core rejection of `rec-shadow-nested` are excluded by default.
+For the eight regressions it also compares
 ordinary Pyret. For `sqrt` alone, the ordinary display `~1.4142135623731e-310`
 round-trips to the same binary64 bits (28624001168207) as the other three
 paths. Replay checks the original display and all three bit strings separately.
 
-| Selection | Inputs | Static type errors | Three-way matches | Four-way regressions |
-|---|---:|---:|---:|---:|
-| Default | 22 | 6 | 16 | 8 |
-| `--corpus` | 14 | 6 | 8 | 0 |
-| `--regressions` | 8 | 0 | 8 | 8 |
+| Selection | Inputs | Static type errors | Core rejections | Three-way matches | Four-way regressions |
+|---|---:|---:|---:|---:|---:|
+| Default | 27 | 6 | 1 | 16 | 8 |
+| `--corpus` | 19 | 6 | 1 | 8 | 0 |
+| `--regressions` | 8 | 0 | 0 | 8 | 8 |
+
+The default replay exits 0 when recorded observations match. The agreement
+check exits 1 for the four checked shadowing disagreements.
 
 To run one set, use the same flag for both commands. For example,
 
@@ -245,13 +264,30 @@ unexpected rejections and missing Core checks. Exit 0 requires agreement on
 all selected comparisons with at least one checked input. These finite results
 do not establish a theorem.
 
-For additional repair-focused checks after a completed build and replay:
+## Supplementary probes
+
+[Recursive shadowing](../tests/shadow-probes.cjs) · 13 additional inputs outside
+the default replay. Eleven checked disagreements and two Core rejections.
 
 ```sh
-(cd .build/reference/lang && typed=ready core=ready node ../../../corpus/goal6-probes.cjs)
+bash corpus/replay.sh --shadow-probes
+node corpus/agreement.cjs .build/reference/lang/comparison/run-XXXXXX --shadow-probes
 ```
 
-The probe report is independent of the original 22 inputs and checks the same
+### Runtime
+
+```sh
+(cd .build/reference/lang && typed=ready core=ready node ../../../corpus/runtime-probes.cjs)
+```
+
+The probe report is separate from the default replay and checks the same
 three Static paths. It includes expected typed rejections explicitly; the
 current run has 28 checked matches and two such rejections, with no incomplete
 observations. Raw JSON per probe is written to its printed comparison directory.
+
+### [Datatypes and pattern matching](datatype-cases.cjs)
+
+```sh
+(cd .build/reference/lang && ordinary=ready typed=ready core=ready node ../../../corpus/datatype-probes.cjs)
+node corpus/datatype-agreement.cjs .build/reference/lang/comparison/datatype-probes-XXXXXX
+```

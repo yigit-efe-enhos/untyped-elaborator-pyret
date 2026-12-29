@@ -22,12 +22,19 @@ Ordinary JS always uses the default imports. The two Lean columns share Core.
 | [bang-plain](README.md#objects) | global | compile:mutable-field-nyi | value:false | value:false | value:false | Ordinary compiler limitation |
 | [bang-wide](README.md#objects) | global | compile:mutable-field-nyi | type:type-error | Not run | value:false | Expected behaviour (Static type check) |
 | [bang-caught](README.md#objects) | global | resolve:missing-builtin-prims | type:type-error | Not run | value:false | Expected behaviour (Static type check) |
+| [rec-shadow-function](README.md#recursive-shadowing) | global | value:2 | value:1 | value:1 | value:2 | Open Static Pyret binding bug |
+| [rec-shadow-singleton](README.md#recursive-shadowing) | global | value:false | value:true | value:true | value:false | Open Static Pyret binding bug |
+| [rec-shadow-self-read](README.md#recursive-shadowing) | global | runtime:uninitialized | value:true | value:true | runtime:uninitialized | Open Static Pyret binding bug |
+| [rec-shadow-nested](README.md#recursive-shadowing) | global | value:2 | runtime:domain-error | check:rejected | value:2 | Open Static Pyret binding bug (Core rejection, outside checked comparison) |
+| [rec-shadow-mutual](README.md#recursive-shadowing) | global | value:22 | value:8 | value:8 | value:22 | Open Static Pyret binding bug |
 
 ## Reading the results
 
-The [14 examples](README.md#cases) include eight checked programs where
-Static JS, typed Lean and the untyped elaborator agree. The remaining six
-are Static type errors. **Not run** means the shared compiler rejected the
+Of the [19 examples](README.md#cases), eight agree across the three Static paths,
+four show the same [recursive shadowing bug](README.md#recursive-shadowing),
+six are Static type errors and one fails Core checking. `check:rejected` means
+the checker rejected the generated program before Lean evaluation.
+**Not run** means the shared compiler rejected the
 source before either typed backend could execute. The raw JSON preserves
 the single diagnostic in both typed slots.
 

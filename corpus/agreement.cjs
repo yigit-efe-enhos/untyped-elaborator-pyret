@@ -2,9 +2,10 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { selectCases, fourWay } = require("./suites.cjs");
+const { outcome, referenceOutcome } = require("./run.cjs");
 const dir = process.argv[2];
 if (!dir || dir.startsWith("--")) {
-  console.error("Usage: node corpus/agreement.cjs <replay directory> [--corpus | --regressions]");
+  console.error("Usage: node corpus/agreement.cjs <replay directory> [--corpus | --shadow-probes | --regressions]");
   process.exit(2);
 }
 
@@ -12,7 +13,6 @@ let cases;
 try { cases = selectCases(process.argv.slice(3)); }
 catch (e) { console.error(e.message); process.exit(2); }
 
-// Only these documented Static type errors can exclude an input from comparison.
 const exclusions = new Set(["if-types", "dead-arity", "plus", "object-plus", "bang-wide", "bang-caught"]);
 let checked = 0, excluded = 0, incomplete = 0, same = 0, allFour = 0;
 const coreDiff = [], backendDiff = [], bothDiff = [];
@@ -34,6 +34,9 @@ for (const c of cases) {
     if (["id", "header", "declarations", "expression"].some(k => c[k] !== row.test[k]))
       throw Error("different input");
     const { raw, results: [ordinary, js, lean, ref] } = row;
+    if (!Array.isArray(row.results) || row.results.length !== 4 || (raw.check?.ok === false && raw.lean) ||
+        (raw.staticFailure && (raw.check || raw.js || raw.lean)))
+      throw Error("contradictory evidence");
     const haveOrdinary = raw.compile && (observed(ordinary) ? raw.run : /^(resolve|compile):.+$/.test(ordinary));
     const haveRef = raw.reference && /^(value|runtime|translation):.+$/.test(ref);
     if (raw.staticFailure) {
@@ -42,6 +45,18 @@ for (const c of cases) {
       if (!haveOrdinary || !haveRef) throw Error("Ordinary JS " + ordinary + ", untyped " + ref);
       excluded++;
       console.log(c.id, "excluded", js, "(typed Lean not run)");
+      continue;
+    }
+    if (raw.js?.stdout || (raw.js?.outcome && outcome(raw.js.outcome) !== js) ||
+        (raw.reference && referenceOutcome(raw.reference) !== ref) ||
+        (raw.lean?.kind === "done" && (!raw.lean.outcome || outcome(raw.lean.outcome) !== lean)))
+      throw Error("inconsistent evidence");
+    if (raw.check?.ok === false && ["rec-shadow-inline-block", "rec-shadow-block", "rec-shadow-nested"].includes(c.id)) {
+      if (raw.check.error !== "set-ref on non-ref type") throw Error("unexpected Core rejection diagnostic");
+      if (lean !== "check:rejected" || !raw.js?.outcome || !observed(js) || !haveOrdinary || !haveRef)
+        throw Error("missing Core rejection evidence");
+      excluded++;
+      console.log(c.id, "excluded", lean, "Static JS", js, "untyped", ref);
       continue;
     }
     if (raw.check?.ok !== true) throw Error("no successful Core check");
